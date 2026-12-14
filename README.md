@@ -1,239 +1,490 @@
-# aria2-115-workflow V1.1.2
+# aria2-115-workflow 使用手册
 
-面向斐讯 N1（ARM64 / Armbian Debian 12 / Python 3.11），仅 Python 标准库 + SQLite + systemd + 115driver。只支持 HTTP/HTTPS 单文件任务，不支持 BT、多文件任务或目录上传。请只传输有权保存的文件。
+Aria2 下载完成后，工作流把文件加入本地队列，逐个上传到 115 网盘，再比对文件大小和 SHA1。你可以一直保留本地副本，也可以在校验通过后自动释放磁盘空间。
 
-## GitHub 在线安装与升级
+**首次安装只模拟，不上传、不删除。** 如果你已安装旧版，直接看[升级](#升级)：升级会沿用原来的上传和删除设置。
 
-公开仓库发布后，服务器不需要 Git 或 GitHub 账号。只需 root、curl、Python 3.11+；预先安装并配置 Aria2 和兼容的 115driver。建议先下载脚本、查看内容、执行预检：
+| 你想做什么 | 从这里开始 |
+| --- | --- |
+| 第一次安装 | [安装前准备](#安装前准备) → [安装](#安装) → [跑通第一个文件](#跑通第一个文件) |
+| 看进度、暂停、重试、取消排队 | [管理队列](#管理队列) |
+| 改目标目录、设置代理、保护磁盘、发送通知 | [配置与生效方式](#配置与生效方式) |
+| 上传后清理 AList 或 PikPak 暂存文件 | [清理源文件](#清理源文件) |
+| 任务不动、登录过期、文件没删 | [故障排查](#故障排查) |
+| 更新或停用 | [升级](#升级) · [备份与卸载](#备份与卸载) |
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/holll/aria2-115-workflow/main/bootstrap.sh -o /tmp/aria2-115-install.sh
-bash /tmp/aria2-115-install.sh --dry-run
-bash /tmp/aria2-115-install.sh
-```
+适用范围：HTTP/HTTPS **单文件**下载，不支持 BT、多文件任务或目录上传。工作流靠 Aria2 的完成事件入队，不会扫描下载目录。请只传输有权保存的文件。当前版本 **v1.2.0**，历次改动见[更新记录](CHANGELOG.md)。
 
-指定固定版本（推荐用于生产环境）：
+## 安装前准备
 
-```bash
-bash /tmp/aria2-115-install.sh --version v1.1.2
-```
+以下命令均在下载机上以 **root** 执行。示例环境为斐讯 N1（ARM64、Armbian / Debian 12）。需要 systemd、Bash 和 `/usr/bin/python3` 3.11 以上（含 3.11），无需 pip、Docker 或 Go。
 
-单行快捷安装（仅在信任仓库及发布者时使用）：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/holll/aria2-115-workflow/main/bootstrap.sh -o /tmp/aria2-115-install.sh && bash /tmp/aria2-115-install.sh
-```
-
-默认下载 GitHub 最新正式 Release 的完整安装包与 SHA256 校验文件，再执行原有安装器。校验失败、下载失败均停止，不修改服务器；下载临时目录自动清除。校验文件与压缩包同源，能发现下载损坏，但不是独立的数字签名。在线 `--dry-run` 仍会下载发布包，但不会修改服务/配置/队列。安装和升级保留正式配置、环境变量、SQLite 队列以及已有 115driver。升级后默认不重启已有服务；待上传空闲后重启。
-
-### 仓库维护
-
-从干净的仓库源码创建 GitHub 公共仓库，不上传 /etc、/var/lib 中的任何运行时配置、Cookie、Token 或数据库。GitHub Actions 在推送版本标签时运行模拟测试并发布安装包和 SHA256；也可手动运行 `./make-release.sh` 后上传 dist 中两个文件到对应 Release。本项目不再分发第三方 115driver 二进制；项目自身许可由仓库所有者决定。
-
-## 安装前
-
-- 推荐专用下载目录，例如 /data/downloads（必须真实存在、不是符号链接，不要指向 /）。
-- 本版服务、Hook、队列管理默认以 root 运行（符合 root 运行 Aria2 的常见 N1 部署）。先检查 `ps -eo user,args | grep '[a]ria2c'`。如果 Aria2 使用非 root 账号，不要直接安装接入；需统一服务 User、目录和凭据权限后再部署。
-- 不允许其他进程改写、替换、移动已入队的本地文件；Aria2 不应覆盖已存在文件。尤其不要允许不可信用户写入下载目录。程序核对 inode、设备号、大小、mtime、ctime 和 SHA1，拒绝符号链接、硬链接、控制文件、越界路径，但普通文件系统无法原子地执行“比较 inode 并 unlink”，不抵抗有写权限的恶意并发修改。
-- 115 目标目录应提前创建，尽量专用且不要同时从其他设备改写同名文件。
-- 预装 Python 3.11+、systemd 和已配置的 Aria2；不需要 Go、pip、Docker、n8n。需自行安装与本项目 CLI 兼容的 115driver。安装器只检测已有的可执行驱动，不下载、不编译、不安装、不覆盖驱动。
-- 上游源码基准：SheltonZhu/115driver commit 35be308463842bf50165f625cae680f47c01a89c (2026-11-27)。仓库：https://github.com/SheltonZhu/115driver
-- 已核实 cli/cmd/upload.go, stat.go, ls.go, root.go, cli/internal/output/json.go, printer.go。CLI 为 `115driver --json upload <local_path> <remote_dir>`、`115driver --json stat <remote_path>`、`115driver --json ls <remote_dir> --limit 100 --offset 0`。成功格式为 {"success":true,"data":{...},"code":0}；stat data 的 size 为整数，is_dir 为布尔值，sha1 可省略，file_id 为字符串；ls data 包含 path/files/offset/limit/has_more/next_offset。认证失败进程退出码 2；解析路径失败 3 并不一定表示文件不存在，因此使用完整分页目录查询而不是直接把 3 当成不存在。上传成功 JSON 不代表已校验。上游 >=5GB 自动尝试 multipart，小文件走 OSS，均先尝试快速上传。
-- 默认不写入任何真实凭据。root 下执行 `115driver login`、`115driver whoami`，官方默认凭据文件 ~/.115driver/config.toml。已有配置可通过 environment 文件指定 DRIVER115_CONFIG、DRIVER115_PROFILE。不要在命令行传真实 Cookie，不要打开 debug。
-
-## V1.1.2 真正一键安装 / 升级
-
-保留 V1.0.2 一键安装能力，新增可选的 AList 源文件清理。现有 jobs 表和配置原样保留，独立 sources 表自动创建。
-
-### 安装或升级（root）
-将压缩包放在 /root 或 /tmp；不要把新压缩包直接解压覆盖运行中的 /opt 程序。
+### 1. 检查 Aria2
 
 ```bash
-tar -xzf aria2-115-workflow.tar.gz
-cd aria2-115-workflow
-./install.sh
+/usr/bin/python3 --version
+systemctl list-units --type=service --all '*aria2*'
+ps -C aria2c -o user,pid,comm
 ```
 
-同一命令适用于新装和旧版本升级。可先运行 `./install.sh --dry-run`，它通过只读 systemctl 查询服务及 /proc 读取进程参数，预检配置和已有驱动；不修改系统文件和服务，不连接 RPC 或网盘。
+自动安装要求 Aria2 由 systemd 管理、以 root 运行，且直接启动 `aria2c`。**如果你的实例以普通用户运行，不要直接套用这套安装命令**，也不要仅为安装而提升服务权限。需要先单独规划 Hook、工作流、队列和凭据的访问权限。
 
-全新安装可选指定目标：`./install.sh --remote-dir "/影片"`，不传默认 /影片。已存在正式配置时不接受 --remote-dir，避免意外修改已有任务目的地。
+检查 Aria2 实际加载的配置文件。下面只列出相关项，请修改已有项，不要重复添加，也不要照抄示例密钥。
 
-默认步骤：
-1. 使用 systemctl 查找名称包含 aria2 的服务（排除工作流自己的服务），优先唯一运行实例；从活动进程 /proc/PID/cmdline 的 --conf-path 解析实际配置；停止的服务仅接受简单直接的 ExecStart。若无 --conf-path 则检查 root 默认 ~/.aria2/aria2.conf。复杂 wrapper、多个活动实例、命令行覆盖 dir/secret/port/hook、非 root 服务均停止并提示，避免误配。自定义服务名可使用 --aria2-service my-aria2.service；--aria2-conf 只能指定同一有效文件，不允许强制覆盖实际检测。
-2. 从配置读取 dir、rpc-listen-port、rpc-secret，进行配置/目录/权限预检；要求 enable-rpc=true、非空 rpc-secret。若已有工作流下载根目录或 RPC URL 与检测值不一致，停止并要求调整正式配置，避免破坏现有队列。默认 RPC URL 为 loopback 127.0.0.1:6800。已配置其他 Hook 时停止并要求手动链式接入。
-3. 检测 115driver：新装优先使用 PATH 中已有的 115driver，否则检查默认 /usr/local/bin/115driver；升级严格使用已有配置中的 driver 路径。缺失或不可执行即停止并提示手动安装或修正路径，不修改系统文件。
-4. 若 Aria2 正在运行，通过本地 JSON-RPC getGlobalStat 只读验证 RPC Secret，验证失败则停止安装计划，不泄露凭据；如果服务未运行，则同步配置但认证检查待运行后完成。默认将 RPC Secret 同步至 /etc/aria2-115-workflow/environment（0600），替换对应变量，保留其他变量，不打印密钥、不调用 shell source。--keep-rpc-secret 可以跳过同步。
-5. 备份、部署文件、幂等追加 Hook，配置已存在且相同则不重复写入。默认仅在 Hook 新增且服务正在运行、RPC 可用、没有活动和等待任务时重启 Aria2 并再次验证 RPC；如果有活动任务或无法检查，保留配置并提示稍后手工重启。检查与重启之间存在短暂竞争，对持续有人提交任务的服务器请使用 --no-restart-aria2。RPC 未开启不自动改变原有网络安全设置。
-6. 首次安装自动启动工作流和磁盘检查定时器，强制 dry_run=true、delete_after_verify=false、disk_guard=false。不自动登录115、不自动上传或清理。首次安装完成后登录并确认远端目标目录：
-
-```bash
-115driver login
-115driver whoami
-115-workflow status
+```ini
+dir=/data/downloads
+enable-rpc=true
+rpc-listen-all=false
+rpc-listen-port=6800
+rpc-secret=请替换为你自己的随机密钥
 ```
 
-新装前须自行安装驱动；首次使用时可能需要扫码登录，旧凭据继续保留。若已有非默认驱动路径，登录时请使用配置中的实际绝对路径。若启用了额外配置文件/profile，登录应使用相同设置。不要通过命令行传真实 Cookie。
+- `dir` 必须是已存在的绝对路径，不能是 `/` 或经过符号链接。建议用专用目录；服务启用了 `PrivateTmp`，不要把下载目录放在 `/tmp` 或 `/var/tmp`。
+- 不要让其他程序改写、移动或替换排队中的文件。避免 Aria2 覆盖同名文件，也不要允许不可信用户写入此目录。
+- RPC 仅应在本机监听。若刚改过配置，请等下载空闲后重启实际的 Aria2 服务，让配置与运行状态一致。已有 `on-download-complete` 时，先看[保留已有 Hook](#保留已有-hook)。
 
-### 升级现有 N1
+### 2. 准备 115 网盘
 
-原有配置及队列原样保留，除自动同步 ARIA2_RPC_SECRET 外不修改环境变量。已有工作流服务默认不重启，不改变启停状态。若需要重新加载配置，等待上传空闲后：
-```bash
-systemctl restart aria2-115-workflow.service
-systemctl restart aria2-115-disk.timer
-115-workflow status
-```
-也可以在确认上传空闲时加 --restart-workflow。已有真实上传/删除配置会保留，重启后可能继续之前已授权的任务。同步 environment 后，磁盘检查 oneshot 下次执行会加载新密钥。磁盘保护开关不自动改变；启用之前确认剩余空间、下载任务及 RPC 状态。
-
-### 可选参数
-
-| 参数 | 用途 |
-|---|---|
-| --dry-run | 预览，不修改系统、不进行 RPC 或网盘请求 |
-| --remote-dir /影片 | 仅首次安装设置远端目录 |
-| --aria2-service aria2.service | 手工指定服务 |
-| --aria2-conf /etc/aria2/aria2.conf | 要求检测出的有效配置与指定路径一致 |
-| --no-restart-aria2 | 不自动重启 Aria2 |
-| --no-configure-aria2 | 不添加 Hook |
-| --keep-rpc-secret | 不同步 RPC 密钥 |
-| --restart-workflow | 显式重启已有工作流服务（空闲时使用） |
-
---configure-aria2 和 --sync-rpc-secret 为默认行为，保留 V1.0.1 命令兼容性。两项自动接入都不要时同时传 --no-configure-aria2 --keep-rpc-secret，手工设置 Hook 及环境；安装器此时不做自动服务发现。
-
-### 正式配置与备份
-
-- /etc/aria2-115-workflow/config.toml：正式配置，不是 /opt 中的模板。
-- /etc/aria2-115-workflow/environment：敏感环境变量，0600。
-- /var/lib/aria2-115-workflow/queue.sqlite3：已有队列，不清空、不迁移。
-- /var/lib/aria2-115-workflow/install-backups/：私有安装备份，可能含旧 RPC Secret，勿外传。
-- aria2-115-workflow.service：上传进程；aria2-115-disk.service：磁盘检查（static 正常）；aria2-115-disk.timer：每 15 秒触发。
-
-文件使用原子替换支持原地安装和重复执行；部署或 daemon-reload 失败尝试恢复已修改文件。启用/启动/重启失败保留已部署文件与备份，修复后重跑；不是完整系统事务。卸载保留驱动、凭据、队列及下载文件。
-
-### 手动安装 115driver
-
-请自行从上游项目获取与你的 CPU 架构匹配且支持所需 JSON CLI 的版本：
-https://github.com/SheltonZhu/115driver
+自行安装与 CPU 架构匹配的 [115driver](https://github.com/SheltonZhu/115driver)，在 115 中创建专用目标目录，例如 `/影片`。安装器**只检查驱动是否可执行**，不会下载、编译、升级或覆盖它。
 
 ```bash
 command -v 115driver
-115driver --version
+115driver login      # 已登录可跳过
 115driver whoami
+115driver --json ls '/影片' --limit 100 --offset 0
 ```
 
-默认路径 /usr/local/bin/115driver。已有工作流配置采用自定义路径时，保留配置且按其路径进行检查。缺失驱动时预检和正式安装均报错；不自动下载或安装，不包含 vendor 目录。115driver 的版本兼容由用户确认，原先的已审计兼容基准见上文。
+确认账号正确、最后一条命令能列出目标目录。使用自定义驱动路径或账号配置时，手工检查和工作流要用同一套设置。不要把 Cookie 写进命令行或提交到仓库。
 
-### 分阶段上线
-1. dry_run=true：下载一个测试文件，通过 `115-workflow list` 和 logs 查看入队以及模拟日志。dry-run 会写入真实队列（保持 pending），但不调用网盘、RPC、通知或删除。
-2. 核对队列路径及目标；在确认全部 pending 都是你要上传的文件后，将 dry_run=false、delete_after_verify=false。重启服务后上传并比对 SHA1，保留所有本地文件。状态 verified 为终态。
-3. 确认可接受真正删除后，设置 delete_after_verify=true，再重启服务。只影响随后处理的任务；之前 verified 的任务不会因配置改变而被删除。新完成事件/人工确认后重新入队才处理。
-4. 可选磁盘保护：打开 Aria2 RPC（仅允许本机访问，设置 RPC 密钥），在 environment 中设 ARIA2_RPC_SECRET；设置 disk_guard=true。15秒定时检查，低于 10GiB 强制暂停活动/等待任务，恢复到 15GiB 后仅自动恢复记录为本工作流暂停的任务。仅适用于专用 Aria2 实例且下载都在同一文件系统。保护为尽力而为，不能保证瞬时写入不超限、不能阻止其他程序写满磁盘；新任务最多等下一次检查才被暂停。磁盘空间阈值请留出足够余量。不要在磁盘保护暂停期间手动再次暂停同一任务（无法区分用户和工作流的暂停原因）。RPC 失败不会触发删除；若在暂停 RPC 成功但记录前断电，则可能需手动恢复。禁用 guard 或卸载前查看 disk-paused 并在 AriaNg 手动恢复相应任务。
-5. 可选 MeoW：将已部署的 MeoW 脚本绝对路径配置为 `notify_command=["/usr/local/bin/meow-notify"]`（按你的实际路径）。在 environment 设置该脚本所需昵称环境变量；调用时追加唯一消息参数，通知成功、最终失败、认证异常，以及保留本地的 verified 状态。通知失败不影响主流程。现有 MeoW 脚本无需改动。
+<details>
+<summary>如何判断驱动版本是否兼容？</summary>
 
-## 日常命令
+本项目按 [115driver 参考版本](https://github.com/SheltonZhu/115driver/tree/35be308463842bf50165f625cae680f47c01a89c) 的 CLI 调用驱动：
+
+- `115driver --json ls 远端目录 --limit 100 --offset 0`：返回 `path`、`files`、`offset`、`has_more`，有下一页时提供 `next_offset`。
+- `115driver --json upload 本地文件 远端目录`：上传单文件。
+- `115driver --json stat 远端文件`：返回 `name`、`is_dir`、整数 `size`、`sha1` 和与目录列表一致的 `file_id`。
+
+成功时程序应退出 0，标准输出为 `{"success":true,"code":0,"data":{...}}`。退出码 2 表示认证失败。驱动返回上传成功不等于校验通过；无法取得 SHA1 时，工作流不会只凭大小删除本地文件。
+
+</details>
+
+## 安装
+
+本地包与在线安装**二选一**。以下是首次安装步骤，示例使用默认目标 `/影片`。如需改为 `/备份`，在预检和正式安装命令末尾都加 `--remote-dir '/备份'`。
+
+### 方式一：使用本地压缩包
+
+在压缩包所在目录执行。使用空目录解压，不要直接覆盖正在运行的 `/opt/aria2-115-workflow`。
+
+```bash
+workdir=$(mktemp -d)
+tar -xzf aria2-115-workflow-v1.2.0.tar.gz -C "$workdir"
+cd "$workdir/aria2-115-workflow"
+bash install.sh --dry-run
+```
+
+如果下载的是 Release 附件，把文件名换成 `aria2-115-workflow.tar.gz`。已在解压后的项目目录中时，从 `bash install.sh --dry-run` 开始即可。
+
+预检时核对 `Detected Aria2 service`、`Detected Aria2 config`、`Download directory` 和 `Remote directory`。新装应显示 `fresh (dry-run defaults)`。**如果显示 `upgrade`，说明系统已保留旧配置**，先检查原来的删除开关和队列。
+
+确认无误后执行：
+
+```bash
+bash install.sh
+```
+
+### 方式二：从 GitHub Release 在线安装
+
+需要 `curl`、`sha256sum` 和 `mktemp`，不需要 Git。先在 [Releases](https://github.com/holll/aria2-115-workflow/releases) 确认所需版本已有安装包和 `.sha256` 文件。**尚未发布的版本请使用本地包**。
+
+```bash
+install_dir=$(mktemp -d)
+curl -fsSL https://raw.githubusercontent.com/holll/aria2-115-workflow/main/bootstrap.sh -o "$install_dir/bootstrap.sh"
+# 阅读脚本、确认来源可信后，先预检
+bash "$install_dir/bootstrap.sh" --version v1.2.0 --dry-run
+```
+
+确认预检结果后，在同一终端执行：
+
+```bash
+bash "$install_dir/bootstrap.sh" --version v1.2.0
+```
+
+省略 `--version v1.2.0` 会使用最新正式版。版本参数必须放在其他选项前。在线预检也会下载并校验安装包；同源 SHA256 可检查下载损坏，不能代替独立签名。
+
+### 确认安装结果
+
+安装器会把 Aria2 的 RPC 密钥同步到工作流环境文件，并添加 `on-download-complete=/opt/aria2-115-workflow/hook.sh`。如果 Aria2 已在运行，正式安装会通过本机 RPC 验证认证；安装预检不会连接 RPC 或网盘。
+
+新增 Hook 后，只有 Aria2 正在运行、RPC 检查成功且没有活动或等待任务时，安装器才会尝试自动重启 Aria2。若提示 `Hook saved` 需手动重启，等下载空闲后执行 `systemctl restart aria2.service`（换成预检显示的服务名）。**未加载 Hook 之前完成的下载不会自动补入。**
+
 ```bash
 115-workflow check
 115-workflow status
+systemctl is-active aria2-115-workflow.service aria2-115-disk.timer
+```
+
+新装应看到 `dry_run = True`、`driver executable = True`，两项服务状态均为 `active`。此时磁盘定时器虽然在运行，但保护开关默认关闭。`check` 不检查 115 登录状态，`status` 也不能代替 `systemctl` 判断进程是否存活。
+
+## 跑通第一个文件
+
+用一个自己创建、可以丢弃的小文件测试，例如 `demo.txt`。**先验证入队，再验证上传，最后决定是否删除。** 如果只想备份，做到第 2 步即可。
+
+### 1. 模拟运行，确认下载能入队
+
+通过 Aria2 下载测试文件，不要直接复制到下载目录。下载完成后执行：
+
+```bash
+115-workflow list --table
 115-workflow list
 115-workflow logs
-115-workflow pause
-115-workflow resume
-115-workflow retry 1
-115-workflow retry
-115-workflow disk-paused
-systemctl status aria2-115-workflow.service
 ```
-pause 停止领取后续上传，不中断当前上传；resume 恢复领取。retry 重置失败、等待重试和耗尽重试次数的 cleaning 任务；认证恢复后需要 resume。dry-run 不消耗次数，重复打印模拟日志，可通过 pause 暂停。
-如果需要单次处理，先 stop worker，然后 `115-workflow run --once`（默认只处理最多100条到期任务；读取同一配置，实跑时继承当前 shell 凭据环境而非 systemd 环境）。模拟配置可用 `115-workflow --config /path/config.toml run --once`。
 
-## 安全和恢复
-- Hook 入队：GID、文件数、绝对路径，文件指纹以及入队时的 remote_dir 一起保存；重复同一事件去重。修改 remote_dir 不会迁移旧任务。
-- 串行 worker，SQLite WAL + FULL 同步，进程锁阻止多 worker 并发；重启恢复 uploading，重试前检查远端是否已存在准确匹配。同名异内容或多个同名一律保留本地、不主动覆盖。SHA1 缺失或无效不降级为仅大小校验。验证成功后才进入持久化 cleaning，unlink 后 fsync 父目录，再标记 completed；若中间崩溃且文件已丢失，需再验证远端才标记完成。清理阶段失败耗尽次数显示 cleaning，可手动 retry。
-- 上传前计算本地 SHA1（1MiB 分块），上游上传可能再次对文件读盘，属于正常开销。一次上传超时 6 小时，可配置；网络错误退避 60/120/240/480 秒等，上限 3600 秒，5 次失败停止；认证错误全局暂停。
-- 不扫描整个下载目录、不上传未确认的半成品。Hook 本身未成功执行（如断电恰在事件之前、数据库不可写）可能遗漏；本版不自动猜测目录中的完成文件。先用 AriaNg 确认下载完成，再手工补入：
-```bash
-115-workflow enqueue 1234567890abcdef 1 '/data/downloads/已确认完成.mp4'
-```
-其中 GID 应替换为实际任务 GID，严禁对未知文件调用 enqueue。若需要对已 verified 文件重新入队，可在确认完成后使用一个新的唯一 16 位十六进制标识。队列在 /var/lib/aria2-115-workflow/queue.sqlite3，备份时停止 worker、timer 和入队 Hook，或用 SQLite 在线备份接口。不要手工修改数据库。
-- 上游账号认证、OSS、网盘返回内容及 N1 实际 systemd 环境仍需在真实设备上分阶段验证。没有真实凭据、无真实网络上传/删除。
+预期：表格里出现 `pending`，JSON 中 `path` 是完整本地路径，`target` 是预期的 115 目录。日志每轮可能重复显示 `dry-run job …: would upload, verify, conditionally delete`。按 `Ctrl+C` 退出日志查看，不会停止服务。
 
-## 卸载
-先删除/恢复你的 Hook 设置，重启 Aria2，手动恢复磁盘保护暂停任务。执行 `sudo ./uninstall.sh --confirmed`。保留队列、配置、凭据和下载文件，不卸载 115driver。重新安装会恢复旧队列和配置；请在重装前检查旧配置是否允许实际上传/删除。
+> `install.sh --dry-run` 是安装预检，不写队列。配置里的 `dry_run = true` 是运行模拟，**会把下载写入真实队列**，但不会上传、删除、发通知或执行磁盘暂停。关闭模拟后，积压任务也会开始处理。请先逐条核对，不需要的任务按[移除队列记录](#移除队列记录)处理。
 
-## 自测
-```bash
-python3 -m unittest discover -s tests -v
-bash -n install.sh uninstall.sh hook.sh launcher.sh bootstrap.sh make-release.sh
-```
-测试仅在 Python TemporaryDirectory 创建合成文件、模拟安装目录和模拟远端，全部 RPC/网盘操作由 mock RPC / fake_driver 替代，systemctl 使用模拟，不发送真实通知。测试还覆盖驱动缺失/不可执行时安全退出，以及预装驱动不被修改。TEST-RESULTS.txt 为交付时测试记录。
+### 2. 开启上传，保留本地文件
 
-参考：
-- https://aria2.github.io/manual/en/html/aria2c.html#event-hook
-- https://aria2.github.io/manual/en/html/aria2c.html#rpc-interface
-- https://github.com/SheltonZhu/115driver/tree/35be308463842bf50165f625cae680f47c01a89c
-
-## V1.1.2：上传后清理 AList/PikPak 原始下载文件
-
-本功能删除的是 Aria2 下载链接指向的 **AList 源文件**，不是 115 目标文件。
-AList API 使用 POST /api/fs/list、/api/fs/get、/api/fs/remove，Authorization 为 AList token，remove 请求 JSON 为 `{"dir":"/源目录","names":["文件名"]}`。只有应用层 code=200 才视为 API 成功；另用刷新目录列表核实源路径已经不存在。参考：
-- https://alistgo.com/guide/api/fs.html
-- https://doc.oplist.org/guide/api/fs
-- https://aria2.github.io/manual/en/html/aria2c.html#aria2.tellStatus
-
-### 启用（默认关闭，仅授权自己的暂存目录）
-
-在 N1 上编辑 **/etc/aria2-115-workflow/config.toml**，不是 /opt 模板。已有同名键则修改，不要重复追加：
+编辑 `/etc/aria2-115-workflow/config.toml`。只修改以下键，保留其他设置；旧配置缺少的键可新增，每个键只能出现一次。
 
 ```toml
-# 保留你原来的 remote_dir 和其他设置
 dry_run = false
-delete_after_verify = true
-source_delete_after_verify = true
-source_alist_url = "https://alist.example.com"
-source_allowed_roots = ["/pikpak/5号位/AV"]
-source_max_attempts = 5
-source_retry_seconds = 60
+delete_after_verify = false
+source_delete_after_verify = false
 ```
 
-请把域名替换成自己的 AList HTTPS 域名。白名单按完整路径段限制，拒绝目录、跨域、越界、路径穿越、有歧义的转义、同名映射错误和多个不同镜像链接。
-在 `/etc/aria2-115-workflow/environment` (root:root 0600) 增加 `ALIST_TOKEN="你的 AList token"`，使用 AList 实例允许 删除/读取 相应目录的最小权限 token（不同版本权限实现可能不同；若只能使用管理员 token，应谨慎启用）。不要替换原有 ARIA2_RPC_SECRET 或 115 配置；不要把 token 写进链接或命令行。AList 存储必须允许实际删除；回收站或永久删除行为由存储后端决定。
+检查通过后重启工作流，查看结果：
 
 ```bash
-chmod 600 /etc/aria2-115-workflow/environment
-115-workflow check
-# 等待当前上传空闲，才重启工作流
-systemctl restart aria2-115-workflow.service
-115-workflow status
+115-workflow check && systemctl restart aria2-115-workflow.service
+watch -n 5 '115-workflow list --table'
 ```
 
-先在专用暂存目录使用自己创建的小测试文件验证，勿用重要文件。限制其他客户端同时写入/替换该目录中的同名文件；AList /api/fs/remove 仅基于路径删除，未提供按文件 ID/hash 条件删除的原子语义，因此即使二次校验也存在并发替换窗口。不要对白名单配置整个重要媒体库或只读归档目录。
+看到 `verified` 后，确认 115 中有 `demo.txt`，本地文件也仍在。按 `Ctrl+C` 退出监看。工作流会先查 115：同名且校验一致就复用已有文件；同名但内容不符、出现多个同名项或缺少 SHA1 时，不主动覆盖，也不删除本地文件。
 
-- Hook 记录 Aria2 GID 与本地单文件身份；新增任务在入队时通过本地认证 RPC `tellStatus` 获取 `files[].uris`，必要时 worker 在开始上传前再尝试一次。只有完整且唯一的受信 AList /d/ 来源才绑定。URL 查询参数（包括 sign、token）不会进入 sources 表；路径只解码一次。取不到来源、已被 Aria2 清理、混合镜像或不在白名单时标记 unresolved，不阻挡原有上传和本地清理，也绝不猜测路径。
-- 已完成的旧任务与升级前已入队的任务不自动补绑，不会自动清理历史源文件。
-- 115 上传、本地文件校验及删除流程保持原样。**源文件清理只要求 jobs.state=completed、SQLite 中记录的原本地文件大小（字节）与 AList 返回的准确源文件大小相等**，同时校验已绑定的源路径和白名单、文件名一致且不是目录。本地已经删除时无需重新创建文件；历史任务无需保存 SHA1。
-- 不重新查询 115、不计算或比较源文件 SHA1、不下载源文件内容；仅调用 AList 元数据及删除 API，避免额外网络流量。V1.1.0 中的 source_verify、source_download_prefix、source_redirect_hosts、source_stream_timeout 参数即使保留也已不生效，可删除。
-- **取舍：** 相同文件名/大小不证明内容一致，也不能证明历史 115 副本现在仍存在。仅用于信任任务数据库和专用暂存目录的场景；禁止其他客户端更换同名源文件，尤其不要删除或移动已上传的 115 副本后再清理源文件。不信任这些前提时不要开启源文件清理。
-- 删除前 SQLite 持久化源元数据和 removing 意图。重试时核对记录的源元数据，旧版本意图中的 SHA1 字段不再参与比较；若元数据发生变化则保留源文件。源路径在完整刷新列表中确认消失，则恢复为 done；从未发出删除请求且源已不存在则标记 missing。AList 缓存、网络和后端一致性仍可能使确认延迟。
-- 源失败单独退避重试，达到次数后标为 failed；已完成的上传不会再次执行。暂停工作流会阻止下一次处理，不能撤销已发出的请求。不会因源清理失败恢复已经删除的本地文件。dry_run=true 或关闭源清理时，不发送 AList 请求。
+### 3. 可选：校验通过后删除本地文件
 
-### 历史任务显式绑定（示例）
+确认你需要的是搬运而非备份，再将 `delete_after_verify` 改成 `true`，保持 `dry_run = false`、`source_delete_after_verify = false`。等当前任务空闲后按上一步检查并重启工作流。
 
-仅对已完成且 SQLite 保存有效正整数文件大小的历史任务有效。传入真实来源链接（不要带授权 query 参数）。先预览，仅校验并显示绑定信息，不请求网盘、不入队：
+用**另一个文件名**再下载一次。预期状态为 `completed`，115 副本存在，本地文件已删除。原来处于 `verified` 的任务不会因改开关被追溯删除。`completed` 只表示本地处理完成，不表示 AList 源文件已删除。
+
+| 运行方式 | `dry_run` | `delete_after_verify` | `source_delete_after_verify` | 正常结果 |
+| --- | --- | --- | --- | --- |
+| 模拟（新装默认） | `true` | `false` | `false` | `pending`，只入队 |
+| 备份到 115 | `false` | `false` | `false` | `verified`，保留本地 |
+| 搬运到 115 | `false` | `true` | `false` | `completed`，清理本地 |
+| 搬运并清理受信任的源文件 | `false` | `true` | `true` | `completed` 后单独处理 `SOURCE`，还须[配置 AList](#清理源文件) |
+
+## 管理队列
+
+### 查看进度和错误
 
 ```bash
-115-workflow source-bind 216 'https://alist.example.com/d/pikpak/5%E5%8F%B7%E4%BD%8D/AV/example.mp4'
+115-workflow status                    # 总览：模拟、暂停、磁盘和各状态数量
+115-workflow list --table              # 一行一个任务
+watch -n 5 '115-workflow list --table' # 每 5 秒刷新，Ctrl+C 退出
+115-workflow list                      # 每行一条 JSON，含 GID、路径、目标、错误
+115-workflow source-list               # 只看源清理记录
+115-workflow logs                      # 跟踪上传和磁盘保护日志
 ```
 
-人工确认任务与来源正确、目录白名单、115 副本仍在，才使用 `--confirm`。这会排入独立源清理队列，若 worker 正在运行且 dry_run=false，之后可能立即删除源文件。已绑定项不能重绑为不同路径。
+表格示例：
+
+```text
+  ID  UPLOAD     SOURCE      TRY     GiB  FILE
+   1  verified   -             1    0.00  demo.txt
+   2  completed  retry         1    1.25  sample.mp4
+```
+
+`ID` 是工作流编号，不是 Aria2 的 `gid`。`TRY` 是上传流程的尝试次数，不是进度百分比，也不是源清理次数。`GiB` 保留两位小数，小文件可能显示 `0.00`，精确字节数见 JSON 的 `size`。第二行表示上传和本地清理已完成，**只需检查源清理**。
+
+| `UPLOAD` | 含义 | 你需要做什么 |
+| --- | --- | --- |
+| `pending` | 已入队，尚未处理 | 模拟时正常；否则看 `paused` 和服务状态 |
+| `uploading` | 正在计算 SHA1、检查远端、上传或校验 | 等待；大文件可能长时间停在此阶段 |
+| `retry` | 本次失败，等待重试 | 看 JSON 的 `error`，通常会自动重试 |
+| `failed` | 尝试次数已耗尽 | 排除原因后执行 `retry ID` |
+| `cleaning` | 已校验，正在清理本地文件或等待恢复 | 检查本地权限与 `error`；耗尽次数后仍显示此状态 |
+| `verified` | 已校验，保留本地文件 | 已结束，无需重试 |
+| `completed` | 已校验，本地文件已清理 | 若开启源清理，另看 `SOURCE` |
+
+### 暂停、恢复和重试
+
+下文中的 `42`、`1234567890abcdef` 和路径都是示例，操作前请用 `115-workflow list` 核对实际值。
+
+| 目的 | 命令 | 作用范围 |
+| --- | --- | --- |
+| 暂停领取任务 | `115-workflow pause` | 不打断正在进行的处理，不阻止新下载入队，不暂停 Aria2 |
+| 恢复领取 | `115-workflow resume` | `status` 中 `paused` 从 `"1"` 变为 `"0"`；重启服务不会自动清除暂停 |
+| 重试一条 | `115-workflow retry 42` | 重置 `failed`、`retry` 或已耗尽次数的 `cleaning` |
+| 批量重试 | `115-workflow retry` | 重置所有符合上述条件的任务，先检查错误原因 |
+| 只重试源清理 | `115-workflow source-retry 42` | 仅限源状态 `retry` 或 `failed`，不重新上传 |
+
+工作流串行运行。每轮先处理已到期的历史源清理，再依次处理上传；每项完成后先尝试该项的源清理，再处理下一项。AList 响应慢时，后面的上传也会等待。
+
+### 移除队列记录
+
+适合取消尚未上传的任务，或逐条清理历史。**只删除队列及关联源记录，不删本地、115 或 AList 文件，不取消 Aria2 下载。** 记录移除后，同一完成事件可能再次入队。即使在模拟模式下，此操作也会写数据库。
+
+1. 执行 `115-workflow pause`，等当前上传和清理结束。用 `115-workflow list` 同时核对 `id`、`gid`、路径和状态。
+2. 停止工作流再移除。仅暂停不够，运行中的进程仍持有队列锁。
+
+   ```bash
+   systemctl stop aria2-115-workflow.service
+   115-workflow remove 42 --gid 1234567890abcdef --confirm
+   115-workflow list --table
+   ```
+
+3. 无论移除成功与否，都要按原计划恢复服务。若原本就需要暂停，跳过 `resume`。
+
+   ```bash
+   systemctl start aria2-115-workflow.service
+   115-workflow resume
+   ```
+
+允许移除 `pending`、`retry`、`failed`、`verified` 和符合条件的 `completed`。`uploading`、`cleaning`、源状态 `removing` 都会被拒绝。`completed` 若有关联源记录，只有源状态为 `done` 才能移除，`missing` 也不例外。不要手工改库绕过检查。
+
+### 补录漏掉的下载
+
+Hook 未生效、断电或数据库不可写时，完成事件可能丢失。先在 Aria2 / AriaNg 确认任务确实下载完成，再使用实际的 16 位十六进制 GID、文件数 `1` 和绝对路径：
+
 ```bash
-115-workflow source-bind 216 'https://alist.example.com/d/pikpak/5%E5%8F%B7%E4%BD%8D/AV/example.mp4' --confirm
+115-workflow enqueue 1234567890abcdef 1 '/data/downloads/demo.txt'
+115-workflow list --table
+```
+
+文件必须位于下载根目录内，非空、非链接，并且没有对应的 `.aria2` 控制文件。不要为通过检查而删除控制文件。同一 GID、路径和文件指纹会去重；不要给不确定是否完成的文件补录。
+
+## 配置与生效方式
+
+| 位置 | 用途 |
+| --- | --- |
+| `/etc/aria2-115-workflow/config.toml` | 正式配置，安装后改这里，不要改仓库里的[模板](config.toml) |
+| `/etc/aria2-115-workflow/environment` | RPC 密钥、驱动账号、代理和令牌，参考[环境变量示例](environment.example)；保持 `root:root`、权限 `0600` |
+| `/var/lib/aria2-115-workflow/queue.sqlite3` | 默认队列，含任务、暂停状态、源记录等 |
+| `/var/lib/aria2-115-workflow/install-backups/` | 安装时被替换文件的备份，可能含旧密钥，不是队列备份 |
+| `/opt/aria2-115-workflow/` | 运行程序和 Hook，由安装器维护 |
+
+改动配置后先执行 `115-workflow check`，核对 `driver executable = True`，等上传和清理空闲后执行 `systemctl restart aria2-115-workflow.service`。命令行读取磁盘上的配置，**常驻进程需重启才会加载新设置**。Hook 和磁盘检查则在下次调用时读取配置。
+
+### 目标目录和重试参数
+
+| 配置键 | 默认值或来源 | 使用说明 |
+| --- | --- | --- |
+| `download_root` | Aria2 的 `dir` | 要与实际下载目录一致；有未完成任务时不要迁移 |
+| `remote_dir` | `"/影片"` | 在 115 中先建目录。入队时保存目标，修改只影响之后入队的文件 |
+| `driver` | 新装优先查找 `PATH`，否则 `/usr/local/bin/115driver` | 必须是可执行文件的绝对路径，升级沿用原路径 |
+| `database` | 上表中的队列路径 | 指向新路径会切换队列，不会迁移旧任务 |
+| `poll_seconds` | `10` | 每轮处理结束后的等待秒数 |
+| `max_attempts` / `retry_seconds` | `5` / `60` | 最多尝试 5 次；默认失败后等 60、120、240、480 秒，单次退避最多 3600 秒 |
+| `upload_timeout` / `query_timeout` | `21600` / `120` | 单次上传超时 6 小时；驱动查询和 AList 请求超时 120 秒 |
+| `rpc_url` | `http://127.0.0.1:6800/jsonrpc` | 按 Aria2 端口生成，仅使用本机回环 HTTP |
+
+### 只给 115driver 设置代理
+
+在环境文件里添加下列一行，替换地址；若需要用户名和密码，对其中的特殊字符做 URL 编码。
+
+```ini
+WORKFLOW_DRIVER_PROXY=socks5://127.0.0.1:1080
+```
+
+重启工作流后，它只给驱动子进程设置大小写两套 HTTP / HTTPS 代理变量，并排除本机地址。Aria2 RPC 和 AList 请求不走该代理。驱动和 OSS SDK 是否使用代理由它们自身决定。删除该行后恢复继承原有环境；如果不需要旧的通用代理变量，也要单独移除。
+
+自定义账号可在同一文件设置 `DRIVER115_CONFIG`、`DRIVER115_PROFILE`。直接在终端运行 `115driver` 不会自动加载这份 systemd 环境文件。
+
+### 磁盘空间保护
+
+只建议用于**所有下载都在同一文件系统的专用 Aria2 实例**。确认本机 RPC 可用，环境文件中的 `ARIA2_RPC_SECRET` 正确，再修改正式配置：
+
+```toml
+disk_guard = true
+min_free_gib = 10
+resume_free_gib = 15
+```
+
+在非模拟模式下，定时器约每 15 秒检查一次。剩余空间低于 10 GiB 时，强制暂停该实例活动和等待中的下载；恢复到至少 15 GiB 时，只恢复工作流记下的任务。阈值须满足 `0 < min_free_gib < resume_free_gib`，并为两次检查之间的写入预留空间。
+
+```bash
+systemctl list-timers aria2-115-disk.timer
+115-workflow disk-paused
+journalctl -u aria2-115-disk.service -n 50 --no-pager
+```
+
+`pause` 不会关闭磁盘保护。不要再次手动暂停已被保护机制暂停的同一任务，否则恢复时无法区分原因。关闭保护或卸载前先核对 `disk-paused` 并恢复下载；若暂停后突然断电，个别任务可能未被记录，需在 AriaNg 中手动检查。
+
+### 通知脚本
+
+默认 `notify_command = []`。如果已有可执行的通知脚本（例如 MeoW），在正式配置中填入实际路径：
+
+```toml
+notify_command = ["/usr/local/bin/meow-notify"]
+```
+
+工作流把消息作为最后一个参数传给脚本。把脚本需要的昵称等变量放在环境文件中。成功、最终失败、认证异常等事件可触发通知；脚本失败不会改变任务结果。只使用可信脚本，因为它以 root 身份运行。
+
+## 清理源文件
+
+**默认关闭。这里删的是 AList 下载链接指向的原文件，例如挂载在 AList 下的 PikPak 文件，不是 115 副本。** 不需要清理原文件时，保持 `source_delete_after_verify = false` 即可。
+
+启用前必须接受两个限制：
+
+- 只有 `completed` 任务才能清理源文件，此时本地副本已经删除。源清理失败不会恢复本地文件，也不会重复上传。
+- 清理时检查受信域名、白名单路径、文件名、文件类型以及与队列记录一致的字节数，**不比对源文件 SHA1，也不重新查询 115**。同名同大小不代表内容相同。AList 按路径删除，无法防止检查后文件被替换。仅授权独占的暂存目录，不要授权整个媒体库。是否进入回收站取决于存储后端。
+
+### 启用并验证
+
+1. 先在 115 确认上传校验正常，再准备一个专用的 AList 暂存目录。以链接 `https://alist.example.com/d/pikpak/inbox/sample.mp4` 为例，白名单填 `/pikpak/inbox`，不含 `/d`、文件名或结尾斜杠。
+2. 在正式配置中修改以下键。`source_alist_url` 仅填 HTTPS 站点地址，不加路径或末尾斜杠。
+
+   ```toml
+   dry_run = false
+   delete_after_verify = true
+   source_delete_after_verify = true
+   source_alist_url = "https://alist.example.com"
+   source_allowed_roots = ["/pikpak/inbox"]
+   source_max_attempts = 5
+   source_retry_seconds = 60
+   ```
+
+3. 在环境文件中新增 `ALIST_TOKEN="替换为实际令牌"`，保留原有变量。只授予所需目录的读取和删除权限。确认文件权限为 `0600`，执行 `115-workflow check`，空闲后重启工作流。
+4. 通过 Aria2 从该目录下载一个可丢弃的小文件，保留原文件名。用 `115-workflow list --table` 观察 `UPLOAD` 和 `SOURCE`，再用 `115-workflow source-list` 查看详情。成功时两列分别为 `completed` 和 `done`，请同时核对 115 副本和源目录。
+
+开启功能后，新任务会尝试通过 Aria2 RPC 获取完成任务的 URI。所有 URI 必须指向同一个受信 `/d/` 文件，签名等查询参数不会保存在源记录中。若 Aria2 已丢弃完成记录、下载时重命名或使用了不同来源的镜像，可能无法绑定。**来源识别失败不会阻止上传或本地删除。**
+
+| `SOURCE` | 含义与处理 |
+| --- | --- |
+| `-` / `unbound` | 没有源记录；开启功能不会自动补绑旧任务 |
+| `capture` / `unresolved` | 等待识别或无法确认来源；核对原始链接和 `source_error` |
+| `pending` | 已绑定，等待主任务 `completed` 和后续清理 |
+| `removing` | 已记录删除意图，正在删除或等待恢复确认；不要替换同名文件 |
+| `retry` / `failed` | 等待重试或已耗尽次数；排查权限、大小和元数据后用 `source-retry ID` |
+| `done` | 已记录删除意图，刷新目录后确认路径不存在 |
+| `missing` | 首次清理就没找到源文件，不能确认是工作流删除的 |
+
+### 为历史任务手动绑定来源
+
+仅适用于已启用源清理、状态为 `completed`、记录大小为正且尚未成功绑定的任务。先确认 115 副本仍在，再用**不带签名或令牌**的链接预览：
+
+```bash
+115-workflow source-bind 42 'https://alist.example.com/d/pikpak/inbox/sample.mp4'
+```
+
+预览只校验绑定信息，不请求网盘，输出应含 `"scheduled": false`。核对 ID、文件名、来源和目录后，才执行下列命令。**确认后会写入清理队列，运行中的非模拟服务可能立即删除源文件。**
+
+```bash
+115-workflow source-bind 42 'https://alist.example.com/d/pikpak/inbox/sample.mp4' --confirm
 115-workflow source-list
-115-workflow source-retry 216
 ```
-source-retry 只适用于 retry/failed，保留原来源与持久化删除意图，不重复上传。source-list 列出源清理情况；list 同时附带记录的本地 size（字节）与 source_state。状态：
-- unbound：旧任务或功能未开启时入队，无源绑定。
-- capture/unresolved：等待识别或无法确认可靠来源。
-- pending/retry/removing：源清理待处理、退避重试、删除意图已持久化。
-- done：已发出删除请求且之后确认源路径不存在；missing：首次处理时源路径已不存在，不能归因于本程序。
-- failed：重试用尽，需要检查（包括权限、大小不一致、同名替换等）。
 
-卸载保留队列；旧版本不会处理 sources 表。安装不会启用本功能或写入 AList token。测试只使用临时目录、模拟 115driver/RPC/AList API 和无效域名，未访问任何真实网盘。
+已绑定的任务不能改绑到另一条路径。源清理失败时优先查明原因，不要反复绑定。关闭功能后会停止后续处理，但不会撤回已发出的请求，也不会清空已有记录；重新启用前检查积压项。
+
+## 升级
+
+安装器会保留正式配置、SQLite 队列、驱动和登录凭据，默认重新同步 `ARIA2_RPC_SECRET`。从旧版升级到 v1.2.0 不需要手动迁移数据库。**原本已开启的上传和删除仍然有效**，重启后会继续处理积压任务。
+
+1. 先执行 `115-workflow status` 和 `115-workflow list`，核对任务与删除策略。重要队列建议先[备份](#备份与卸载)。
+2. 将新包解压到独立目录，进入含 `install.sh` 的目录，执行预检：
+
+   ```bash
+   bash install.sh --dry-run --no-restart-aria2
+   ```
+
+3. 确认显示 `upgrade`，目录及驱动路径正确。等待上传和清理空闲后执行：
+
+   ```bash
+   bash install.sh --no-restart-aria2 --restart-workflow
+   115-workflow check
+   115-workflow status
+   115-workflow list --table
+   systemctl is-active aria2-115-workflow.service aria2-115-disk.timer
+   ```
+
+在线升级时，用[在线安装](#方式二从-github-release-在线安装)中的 `bash "$install_dir/bootstrap.sh" --version v1.2.0` 替换上述 `bash install.sh`，保留后面的选项。若有新 Hook 待加载，仍需在下载空闲时手动重启 Aria2。
+
+不加 `--restart-workflow` 时，升级默认不重启已有服务。可稍后手动执行 `systemctl restart aria2-115-workflow.service aria2-115-disk.timer`。若升级前手动执行过 `pause`，核对队列后再 `resume`。
+
+### 安装参数速查
+
+| 选项 | 何时使用 |
+| --- | --- |
+| `--dry-run` | 预览安装计划，不写系统配置、不更改服务或队列 |
+| `--remote-dir '/影片'` | 仅首次安装指定 115 目录；已有配置时改 `remote_dir` |
+| `--aria2-service my-aria2.service` | 服务名称特殊或检测到多个实例 |
+| `--aria2-conf /etc/aria2/aria2.conf` | 核对实际生效的配置路径，不能强制改用另一份配置 |
+| `--no-restart-aria2` | 有持续下载时禁止自动重启 Aria2 |
+| `--restart-workflow` | 空闲时重启工作流和磁盘定时器，加载新版本 |
+| `--no-configure-aria2` | 不写入完成 Hook，改为手工接入 |
+| `--keep-rpc-secret` | 不自动同步 RPC 密钥，需自行保证环境文件正确 |
+
+默认启用 `--configure-aria2` 和 `--sync-rpc-secret`。同时传入 `--no-configure-aria2 --keep-rpc-secret` 会跳过自动服务发现，需自行核对目录、RPC、凭据和 Hook。
+
+### 保留已有 Hook
+
+若已有不同的 `on-download-complete`，安装器会停止，不会覆盖。预检和正式安装都加 `--no-configure-aria2`，再把下面的调用接入原脚本，确保三个原始位置参数仍未改变，并按原脚本的错误处理策略安排调用顺序：
+
+```bash
+/opt/aria2-115-workflow/hook.sh "$@"
+```
+
+原脚本不能在工作流处理前移动、改名或删除文件。不要重复配置两个 `on-download-complete`。修改 Aria2 配置后，等下载空闲再重启对应服务，重新用小文件验证入队。
+
+## 故障排查
+
+先运行 `115-workflow status`、`115-workflow list` 和 `115-workflow logs`。上传看 `error`，源清理看 `source_error`。分享输出前遮盖文件路径、域名、账号、令牌和签名链接。
+
+| 现象 | 检查与处理 |
+| --- | --- |
+| `Cannot uniquely identify Aria2 service` | 用 `systemctl list-units --type=service --all '*aria2*'` 找到实际服务，安装时加 `--aria2-service`。检查是否直接启动 `aria2c`，避免命令行覆盖目录、RPC 或 Hook |
+| `115driver is missing or not executable` | 检查 `command -v 115driver` 和执行权限。升级按正式配置的 `driver` 查找，不会自动改用其他路径 |
+| RPC 认证失败或端口不一致 | 检查实际配置的 `enable-rpc`、`rpc-secret`、端口及工作流的 `rpc_url`。确认 Aria2 已加载修改，再重跑安装器同步密钥 |
+| 下载完成却没有记录 | 确认 Hook 已加载、单文件路径在 `download_root` 内、没有 `.aria2` 控制文件。检查 Aria2 服务日志，需要时[手工补录](#补录漏掉的下载) |
+| 一直 `pending` | 检查 `dry_run`、`paused` 和 `systemctl status aria2-115-workflow.service`。模拟模式不会消耗尝试次数；实际运行时也要等待前面的任务 |
+| `115driver authentication failed` | 认证失败会全局暂停。用服务对应的账号执行 `115driver login`、`115driver whoami`；核对任务后按需 `115-workflow retry 42`，再 `115-workflow resume` |
+| `duplicate remote names` 或 `remote conflict or incomplete SHA1/size verification` | 在 115 中检查重名、文件大小、SHA1 和驱动兼容性。保留本地文件，明确冲突原因后再重试 |
+| `local file identity changed` | 入队后文件被修改或替换。不要盲目重试；确认实际下载内容和路径，重新核实完成事件 |
+| `verified` 但本地没删 | 这是保留本地模式的正常终态。打开删除开关不会补删，也不能用 `retry` 强制清理 |
+| `completed` 但源文件没删 | 看 `SOURCE` 和 `source_error`，核对白名单、文件名、大小、读取与删除权限。历史任务可能要手动绑定 |
+| `worker running` 或 `unfinished source cleanup` | 移除记录前停止空闲的工作流；若源清理未完成，先检查源状态，不能用 `--confirm` 跳过保护 |
+
+异常重启后，非模拟工作流会恢复中断的 `uploading` 任务，先核对远端再决定是否上传。若清理期间断电且本地文件已不存在，会用已保存的 SHA1 重新验证 115 副本。不要直接修改 SQLite 状态。
+
+如需手工跑一轮，先停止空闲的工作流，再执行 `115-workflow run --once`，完成后启动服务。每轮最多取 100 条到期的主任务。**这不是模拟命令**，会遵循当前配置和暂停状态；终端也不会自动继承 systemd 中的驱动账号或代理设置。
+
+## 备份与卸载
+
+### 备份
+
+妥善保存正式配置、环境文件和驱动凭据。SQLite 队列使用 WAL，运行中不要只复制主数据库文件。下面用 Python 的 SQLite 在线备份接口创建独立快照；若改过 `database`，请先替换路径。
+
+```bash
+umask 077
+backup_dir=$(mktemp -d /root/aria2-115-backup.XXXXXXXX)
+cp -a /etc/aria2-115-workflow "$backup_dir/"
+/usr/bin/python3 - "$backup_dir/queue.sqlite3" <<'PY'
+import sqlite3, sys
+src = sqlite3.connect('file:/var/lib/aria2-115-workflow/queue.sqlite3?mode=ro', uri=True)
+dst = sqlite3.connect(sys.argv[1])
+src.backup(dst)
+dst.close()
+src.close()
+PY
+printf '备份目录：%s\n' "$backup_dir"
+```
+
+此示例不包含驱动登录凭据或下载文件。备份含敏感信息，请勿公开。恢复前停止写入队列的服务、定时器和 Hook，核对磁盘文件与远端副本后再恢复处理，避免旧队列触发非预期的清理。
+
+### 卸载
+
+1. 执行 `115-workflow pause`，等当前任务结束。运行 `115-workflow disk-paused`，在空间充足时恢复被暂停的下载。
+2. 从 Aria2 配置中去掉本工作流的 `on-download-complete`，或从原脚本中去掉链式调用。下载空闲后重启 Aria2，确认不再调用工作流。
+3. 在解压后的项目目录执行 `bash uninstall.sh --confirmed`。
+
+卸载会移除工作流程序、命令和 systemd 单元，**保留配置、队列、驱动、凭据和下载文件**。重新安装会识别旧配置，不会自动恢复到首次模拟模式。重新启用前检查删除开关和暂停状态。
+
+---
+
+**参考资料**：[Aria2 完成事件](https://aria2.github.io/manual/en/html/aria2c.html#event-hook) · [Aria2 RPC](https://aria2.github.io/manual/en/html/aria2c.html#rpc-interface) · [AList 文件 API](https://alistgo.com/guide/api/fs.html) · [模拟测试记录](TEST-RESULTS.txt)
+
+如需在源码目录自测，运行 `python3 -m unittest discover -s tests -v`。测试使用临时文件和模拟服务，不代表已在你的设备、账号和存储后端上验证真实上传或删除。

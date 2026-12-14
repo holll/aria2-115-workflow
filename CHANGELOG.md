@@ -1,3 +1,11 @@
+## V1.2.0（本地升级包）
+
+- 每轮先处理到期的历史源清理，再逐项上传；每项完成后先尝试清理对应源，再处理下一项。沿用原有校验、退避和暂停机制。串行运行，慢速 AList 请求仍可能延迟下一项。
+- 原 JSON 输出不变。运行 watch -n 5 '115-workflow list --table' 查看阶段，TRY 是上传流程尝试次数，不代表进度百分比。
+- 仅移除队列记录：先用 115-workflow list 核对 ID 和 GID。确认无上传或清理后 systemctl stop aria2-115-workflow.service，再执行 115-workflow remove ID --gid GID --confirm（替换 ID 和 GID）。完成后 systemctl start aria2-115-workflow.service。只删除两张表内对应记录，不删文件；可用于取消等待任务或逐条清理历史。运行中、清理未完成的 completed、uploading 或 cleaning 均拒绝。删除会移除去重依据，重复 Hook 可能再次入队。此管理操作即使 dry_run=true 也会写队列。
+- 仅为 115driver 设置代理：在 /etc/aria2-115-workflow/environment 添加 WORKFLOW_DRIVER_PROXY=socks5://USER:PASSWORD@HOST:1080，特殊字符需 URL 编码。若不需要旧的通用 HTTP_PROXY/HTTPS_PROXY，请移除相应行。未设置新变量则保持原有环境。仅向驱动子进程设置标准代理变量，是否采用由驱动及 OSS SDK 决定。不要把凭据提交到 Git。
+- 本地升级：解压后进入项目目录，先 bash install.sh --dry-run --no-restart-aria2，核对路径并确认空闲后执行 bash install.sh --no-restart-aria2 --restart-workflow。沿用原配置和数据库，无需迁移。以下 GitHub 安装说明需先发布对应 Release 才能下载该版本。
+
 # V1.1.2 — 2026-12-14
 - 禁用 115driver 自动安装、下载、编译和覆盖；仅检查已有可执行文件。
 - 移除 vendor、driver_bundle.py、install-driver.sh，减小公开仓库及 Release 体积。

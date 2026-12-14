@@ -47,6 +47,9 @@ test_old_config_ignored (test_source_cleanup.TestSource.test_old_config_ignored)
 test_removed_then_crash (test_source_cleanup.TestSource.test_removed_then_crash) ... ok
 test_rpc_unavailable_and_recovery (test_source_cleanup.TestSource.test_rpc_unavailable_and_recovery) ... ok
 test_size_mismatch_no_remove (test_source_cleanup.TestSource.test_size_mismatch_no_remove) ... ok
+test_order (test_upgrade.Upgrade.test_order) ... ok
+test_proxy (test_upgrade.Upgrade.test_proxy) ... ok
+test_remove (test_upgrade.Upgrade.test_remove) ... ok
 test_auth (test_workflow.Test.test_auth) ... job 1: 115driver authentication failed
 ok
 test_bad_json (test_workflow.Test.test_bad_json) ... job 1: invalid 115driver JSON
@@ -67,10 +70,11 @@ test_symlink (test_workflow.Test.test_symlink) ... ok
 test_upload_delete (test_workflow.Test.test_upload_delete) ... ok
 
 ----------------------------------------------------------------------
-Ran 62 tests in 2.627s
+Ran 65 tests in 2.822s
 
 OK
 {"id": 1, "source_origin": "https://example.invalid", "source_path": "/pikpak/5号位/AV/中文 space.mp4", "scheduled": false, "dry_run": false}
 {"id": 1, "source_origin": "https://example.invalid", "source_path": "/pikpak/5号位/AV/中文 space.mp4", "scheduled": true, "dry_run": false}
-
-All tests used temporary directories and mocks. No real uploads, deletes, or installations.
+  ID  UPLOAD     SOURCE      TRY     GiB  FILE
+   1  pending    pending       0    0.00  中文 space.mp4
+Removed queue record only: 1

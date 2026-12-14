@@ -5,3 +5,4 @@
 # Add the MeoW script's required nickname env variable here.
 # AList token for source cleanup; restrict permissions where supported.
 # ALIST_TOKEN=
+# WORKFLOW_DRIVER_PROXY=socks5://USER:PASSWORD@HOST:1080

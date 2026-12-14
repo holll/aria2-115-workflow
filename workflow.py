@@ -125,9 +125,18 @@ def enqueue(c,d,gid,count,path):
     if new_id is not None:
         source.capture(c,d,d.execute("SELECT * FROM jobs WHERE id=?",(new_id,)).fetchone(),rpc)
 
+def driver_env():
+    env=os.environ.copy()
+    proxy=env.pop("WORKFLOW_DRIVER_PROXY","")
+    if proxy:
+        for k in ("HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy"):
+            env[k]=proxy
+        env["NO_PROXY"]=env["no_proxy"]="localhost,127.0.0.1,::1"
+    return env
+
 def call(c,*args,timeout=None):
     try:
-        p=subprocess.run([c["driver"],"--json",*args],capture_output=True,
+        p=subprocess.run([c["driver"],"--json",*args],env=driver_env(),capture_output=True,
                          timeout=timeout or c["query_timeout"],check=False)
     except (OSError,subprocess.TimeoutExpired): raise Problem("115driver execution failed or timed out") from None
     if p.returncode==2: raise Auth("115driver authentication failed")
@@ -231,12 +240,49 @@ def process(c,d,j):
         if isinstance(e,Auth): put(d,"paused","1")
         if attempt>=c["max_attempts"] or isinstance(e,Auth): notify(c,"115 工作流异常，任务 "+str(j["id"])+": "+err)
 
+def cleanup_due(c,d,job_id=None):
+    if c["dry_run"] or not c.get("source_delete_after_verify"): return
+    rows=d.execute("""SELECT s.* FROM sources s JOIN jobs j ON j.id=s.job_id
+        WHERE j.state='completed' AND s.state IN ('pending','retry','removing')
+        AND s.next_at<=? AND (s.attempts<? OR s.state='removing')
+        AND (? IS NULL OR s.job_id=?) ORDER BY s.job_id LIMIT 100""",
+        (time.time(),c["source_max_attempts"],job_id,job_id)).fetchall()
+    for item in rows:
+        if setting(d,"paused")=="1": break
+        job=d.execute("SELECT * FROM jobs WHERE id=?",(item["job_id"],)).fetchone()
+        source.process(c,d,job,item,notify)
+
+def remove_job(c,d,id,gid,confirm):
+    if not confirm: raise Problem("require --confirm")
+    try:
+        with lock(c,"worker"), d:
+            d.execute("BEGIN IMMEDIATE")
+            job=d.execute("SELECT state FROM jobs WHERE id=? AND gid=?",(id,gid)).fetchone()
+            if not job or job[0] not in ("pending","retry","failed","completed","verified"):
+                raise Problem("wrong id/gid or unsafe state")
+            src=d.execute("SELECT state FROM sources WHERE job_id=?",(id,)).fetchone()
+            if src and (src[0]=="removing" or (job[0]=="completed" and src[0]!="done")):
+                raise Problem("unfinished source cleanup")
+            d.execute("DELETE FROM sources WHERE job_id=?",(id,))
+            d.execute("DELETE FROM jobs WHERE id=?",(id,))
+    except BlockingIOError:
+        raise Problem("worker running; stop service when idle first") from None
+    print("Removed queue record only:",id)
+
+def table(d):
+    print("  ID  UPLOAD     SOURCE      TRY     GiB  FILE")
+    for i,state,src,n,size,path in d.execute("""SELECT j.id,j.state,coalesce(s.state,'-'),
+        j.attempts,j.size,j.path FROM jobs j LEFT JOIN sources s ON s.job_id=j.id ORDER BY j.id"""):
+        name="".join(ch if ch.isprintable() else "?" for ch in Path(path).name)
+        print(f"{i:4}  {state:10} {src:11} {n:3} {size/2**30:7.2f}  {name}")
+
 def worker(c,d,once):
     with lock(c,"worker"):
         if not c["dry_run"]:
             with d: d.execute("UPDATE jobs SET state='retry',next_at=0,attempts=MAX(0,attempts-1) WHERE state='uploading'")
         while True:
             if setting(d,"paused")!="1":
+                cleanup_due(c,d)
                 rows=d.execute("SELECT * FROM jobs WHERE state IN ('pending','retry','cleaning') AND next_at<=? AND attempts<? ORDER BY id LIMIT 100",(time.time(),c["max_attempts"])).fetchall()
                 for j in rows:
                     if setting(d,"paused")=="1": break
@@ -244,12 +290,7 @@ def worker(c,d,once):
                         source.capture(c,d,j,rpc)
                         process(c,d,j)
                     except (Problem,OSError) as e: LOG.warning("dry-run job %d: %s",j["id"],type(e).__name__)
-                if c.get("source_delete_after_verify",False) and not c["dry_run"]:
-                    pending=d.execute("SELECT s.* FROM sources s JOIN jobs j ON j.id=s.job_id WHERE j.state='completed' AND s.state IN ('pending','retry','removing') AND s.next_at<=? AND (s.attempts<? OR s.state='removing') ORDER BY s.job_id LIMIT 100",(time.time(),c["source_max_attempts"])).fetchall()
-                    for item in pending:
-                        if setting(d,"paused")=="1": break
-                        j=d.execute("SELECT * FROM jobs WHERE id=?",(item["job_id"],)).fetchone()
-                        source.process(c,d,j,item,notify)
+                    cleanup_due(c,d,j["id"])
             if once: return
             time.sleep(c["poll_seconds"])
 
@@ -305,7 +346,9 @@ def main():
     sub=parser.add_subparsers(dest="cmd",required=True)
     p=sub.add_parser("enqueue"); p.add_argument("gid");p.add_argument("count",type=int);p.add_argument("path")
     p=sub.add_parser("run");p.add_argument("--once",action="store_true")
-    for x in ("status","list","pause","resume","guard","check","disk-paused","logs"): sub.add_parser(x)
+    sub.add_parser("list").add_argument("--table",action="store_true")
+    p=sub.add_parser("remove"); p.add_argument("id",type=int); p.add_argument("--gid",required=True); p.add_argument("--confirm",action="store_true")
+    for x in ("status","pause","resume","guard","check","disk-paused","logs"): sub.add_parser(x)
     p=sub.add_parser("retry");p.add_argument("id",type=int,nargs="?")
     p=sub.add_parser("source-bind");p.add_argument("id",type=int);p.add_argument("url");p.add_argument("--confirm",action="store_true")
     p=sub.add_parser("source-retry");p.add_argument("id",type=int)
@@ -323,6 +366,8 @@ def main():
             subprocess.run(["journalctl","-u","aria2-115-workflow.service","-u","aria2-115-disk.service","-f"],check=False)
         elif a.cmd=="disk-paused":
             for row in d.execute("SELECT gid FROM paused"): print(row[0])
+        elif a.cmd=="remove": remove_job(c,d,a.id,a.gid,a.confirm)
+        elif a.cmd=="list" and a.table: table(d)
         elif a.cmd=="list":
             for row in d.execute("SELECT j.id,j.gid,j.path,j.target,j.state,j.size,j.attempts,j.error,s.origin AS source_origin,s.path AS source_path,COALESCE(s.state,'unbound') AS source_state,s.attempts AS source_attempts,s.error AS source_error FROM jobs j LEFT JOIN sources s ON s.job_id=j.id ORDER BY j.id"): print(json.dumps(dict(row),ensure_ascii=False))
         elif a.cmd=="source-list":
