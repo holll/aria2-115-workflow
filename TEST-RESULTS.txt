@@ -10,15 +10,13 @@ test_fresh_config (test_installer.Installer.test_fresh_config) ... ok
 test_fresh_dryrun_no_writes (test_installer.Installer.test_fresh_dryrun_no_writes) ... ok
 test_hook_idempotent (test_installer.Installer.test_hook_idempotent) ... ok
 test_install_upgrade_in_place_preserves_state (test_installer.Installer.test_install_upgrade_in_place_preserves_state) ... ok
+test_missing_driver_aborts_before_write_or_services (test_installer.Installer.test_missing_driver_aborts_before_write_or_services) ... ok
+test_nonexecutable_configured_driver_is_preserved (test_installer.Installer.test_nonexecutable_configured_driver_is_preserved) ... ok
 test_refuse_symlink (test_installer.Installer.test_refuse_symlink) ... ok
 test_same_path_atomic_install (test_installer.Installer.test_same_path_atomic_install) ... ok
 test_secret_copy_no_other_changes (test_installer.Installer.test_secret_copy_no_other_changes) ... ok
 test_secret_missing_or_multiline (test_installer.Installer.test_secret_missing_or_multiline) ... ok
 test_secret_preserve_and_replace (test_installer.Installer.test_secret_preserve_and_replace) ... ok
-test_bundle_arm64_and_amd64 (test_one_click.BundleTests.test_bundle_arm64_and_amd64) ... ok
-test_corruption (test_one_click.BundleTests.test_corruption) ... ok
-test_read_only_rpc (test_one_click.BundleTests.test_read_only_rpc) ... ok
-test_rpc_failure_hides_credentials (test_one_click.BundleTests.test_rpc_failure_hides_credentials) ... ok
 test_ambiguous_services (test_one_click.DiscoveryTests.test_ambiguous_services) ... ok
 test_inactive_discovery (test_one_click.DiscoveryTests.test_inactive_discovery) ... ok
 test_non_root_service (test_one_click.DiscoveryTests.test_non_root_service) ... ok
@@ -27,6 +25,8 @@ test_running_discovery (test_one_click.DiscoveryTests.test_running_discovery) ..
 test_auth_failure_preflight (test_one_click.FullInstallTests.test_auth_failure_preflight) ... ok
 test_auto_restart_idle (test_one_click.FullInstallTests.test_auto_restart_idle) ... ok
 test_defer_restart_active (test_one_click.FullInstallTests.test_defer_restart_active) ... ok
+test_read_only_rpc (test_one_click.RPCTests.test_read_only_rpc) ... ok
+test_rpc_failure_hides_credentials (test_one_click.RPCTests.test_rpc_failure_hides_credentials) ... ok
 test_api_and_remove_contract (test_source_cleanup.TestSource.test_api_and_remove_contract) ... ok
 test_bad_api_code (test_source_cleanup.TestSource.test_bad_api_code) ... ok
 test_bad_urls (test_source_cleanup.TestSource.test_bad_urls) ... ok
@@ -67,8 +67,10 @@ test_symlink (test_workflow.Test.test_symlink) ... ok
 test_upload_delete (test_workflow.Test.test_upload_delete) ... ok
 
 ----------------------------------------------------------------------
-Ran 62 tests in 2.813s
+Ran 62 tests in 2.627s
 
 OK
 {"id": 1, "source_origin": "https://example.invalid", "source_path": "/pikpak/5号位/AV/中文 space.mp4", "scheduled": false, "dry_run": false}
 {"id": 1, "source_origin": "https://example.invalid", "source_path": "/pikpak/5号位/AV/中文 space.mp4", "scheduled": true, "dry_run": false}
+
+All tests used temporary directories and mocks. No real uploads, deletes, or installations.

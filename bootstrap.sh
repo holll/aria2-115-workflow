@@ -9,7 +9,7 @@ usage() {
 Usage: bash bootstrap.sh [--version latest|vX.Y.Z] [installer options...]
 Examples:
   bash bootstrap.sh --dry-run
-  bash bootstrap.sh --version v1.1.1 --restart-workflow
+  bash bootstrap.sh --version v1.1.2 --restart-workflow
 Requires root, Bash, curl, Python 3.11+ and SHA256 utilities.
 Installer options are forwarded to install.sh.
 EOF

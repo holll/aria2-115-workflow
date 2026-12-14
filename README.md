@@ -1,10 +1,10 @@
-# aria2-115-workflow V1.1.1
+# aria2-115-workflow V1.1.2
 
 面向斐讯 N1（ARM64 / Armbian Debian 12 / Python 3.11），仅 Python 标准库 + SQLite + systemd + 115driver。只支持 HTTP/HTTPS 单文件任务，不支持 BT、多文件任务或目录上传。请只传输有权保存的文件。
 
 ## GitHub 在线安装与升级
 
-公开仓库发布后，服务器不需要 Git 或 GitHub 账号。只需 root、curl、Python 3.11+；预先安装并配置 Aria2。建议先下载脚本、查看内容、执行预检：
+公开仓库发布后，服务器不需要 Git 或 GitHub 账号。只需 root、curl、Python 3.11+；预先安装并配置 Aria2 和兼容的 115driver。建议先下载脚本、查看内容、执行预检：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/holll/aria2-115-workflow/main/bootstrap.sh -o /tmp/aria2-115-install.sh
@@ -15,7 +15,7 @@ bash /tmp/aria2-115-install.sh
 指定固定版本（推荐用于生产环境）：
 
 ```bash
-bash /tmp/aria2-115-install.sh --version v1.1.1
+bash /tmp/aria2-115-install.sh --version v1.1.2
 ```
 
 单行快捷安装（仅在信任仓库及发布者时使用）：
@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/holll/aria2-115-workflow/main/boots
 
 ### 仓库维护
 
-从干净的仓库源码创建 GitHub 公共仓库，不上传 /etc、/var/lib 中的任何运行时配置、Cookie、Token 或数据库。GitHub Actions 在推送版本标签时运行模拟测试并发布安装包和 SHA256；也可手动运行 `./make-release.sh` 后上传 dist 中两个文件到对应 Release。源码自带第三方 115driver 许可文本及构建信息；项目自身许可由仓库所有者决定。
+从干净的仓库源码创建 GitHub 公共仓库，不上传 /etc、/var/lib 中的任何运行时配置、Cookie、Token 或数据库。GitHub Actions 在推送版本标签时运行模拟测试并发布安装包和 SHA256；也可手动运行 `./make-release.sh` 后上传 dist 中两个文件到对应 Release。本项目不再分发第三方 115driver 二进制；项目自身许可由仓库所有者决定。
 
 ## 安装前
 
@@ -36,12 +36,12 @@ curl -fsSL https://raw.githubusercontent.com/holll/aria2-115-workflow/main/boots
 - 本版服务、Hook、队列管理默认以 root 运行（符合 root 运行 Aria2 的常见 N1 部署）。先检查 `ps -eo user,args | grep '[a]ria2c'`。如果 Aria2 使用非 root 账号，不要直接安装接入；需统一服务 User、目录和凭据权限后再部署。
 - 不允许其他进程改写、替换、移动已入队的本地文件；Aria2 不应覆盖已存在文件。尤其不要允许不可信用户写入下载目录。程序核对 inode、设备号、大小、mtime、ctime 和 SHA1，拒绝符号链接、硬链接、控制文件、越界路径，但普通文件系统无法原子地执行“比较 inode 并 unlink”，不抵抗有写权限的恶意并发修改。
 - 115 目标目录应提前创建，尽量专用且不要同时从其他设备改写同名文件。
-- 预装 Python 3.11+、systemd 和已配置的 Aria2；不需要 Go、pip、Docker、n8n。安装包内含 ARM64/x86_64 的 115driver，来自原项目审计过的固定上游提交，在交付环境编译并校验 SHA256。安装时本地解包，不访问下载服务器，不覆盖已存在的可执行驱动。
+- 预装 Python 3.11+、systemd 和已配置的 Aria2；不需要 Go、pip、Docker、n8n。需自行安装与本项目 CLI 兼容的 115driver。安装器只检测已有的可执行驱动，不下载、不编译、不安装、不覆盖驱动。
 - 上游源码基准：SheltonZhu/115driver commit 35be308463842bf50165f625cae680f47c01a89c (2026-11-27)。仓库：https://github.com/SheltonZhu/115driver
 - 已核实 cli/cmd/upload.go, stat.go, ls.go, root.go, cli/internal/output/json.go, printer.go。CLI 为 `115driver --json upload <local_path> <remote_dir>`、`115driver --json stat <remote_path>`、`115driver --json ls <remote_dir> --limit 100 --offset 0`。成功格式为 {"success":true,"data":{...},"code":0}；stat data 的 size 为整数，is_dir 为布尔值，sha1 可省略，file_id 为字符串；ls data 包含 path/files/offset/limit/has_more/next_offset。认证失败进程退出码 2；解析路径失败 3 并不一定表示文件不存在，因此使用完整分页目录查询而不是直接把 3 当成不存在。上传成功 JSON 不代表已校验。上游 >=5GB 自动尝试 multipart，小文件走 OSS，均先尝试快速上传。
 - 默认不写入任何真实凭据。root 下执行 `115driver login`、`115driver whoami`，官方默认凭据文件 ~/.115driver/config.toml。已有配置可通过 environment 文件指定 DRIVER115_CONFIG、DRIVER115_PROFILE。不要在命令行传真实 Cookie，不要打开 debug。
 
-## V1.1.1 真正一键安装 / 升级
+## V1.1.2 真正一键安装 / 升级
 
 保留 V1.0.2 一键安装能力，新增可选的 AList 源文件清理。现有 jobs 表和配置原样保留，独立 sources 表自动创建。
 
@@ -49,19 +49,19 @@ curl -fsSL https://raw.githubusercontent.com/holll/aria2-115-workflow/main/boots
 将压缩包放在 /root 或 /tmp；不要把新压缩包直接解压覆盖运行中的 /opt 程序。
 
 ```bash
-tar -xzf aria2-115-workflow-v1.1.1.tar.gz
+tar -xzf aria2-115-workflow.tar.gz
 cd aria2-115-workflow
 ./install.sh
 ```
 
-同一命令适用于新装和旧版本升级。可先运行 `./install.sh --dry-run`，它通过只读 systemctl 查询服务及 /proc 读取进程参数，预检配置、架构和压缩包完整性；不修改系统文件和服务，不连接 RPC 或网盘。
+同一命令适用于新装和旧版本升级。可先运行 `./install.sh --dry-run`，它通过只读 systemctl 查询服务及 /proc 读取进程参数，预检配置和已有驱动；不修改系统文件和服务，不连接 RPC 或网盘。
 
 全新安装可选指定目标：`./install.sh --remote-dir "/影片"`，不传默认 /影片。已存在正式配置时不接受 --remote-dir，避免意外修改已有任务目的地。
 
 默认步骤：
 1. 使用 systemctl 查找名称包含 aria2 的服务（排除工作流自己的服务），优先唯一运行实例；从活动进程 /proc/PID/cmdline 的 --conf-path 解析实际配置；停止的服务仅接受简单直接的 ExecStart。若无 --conf-path 则检查 root 默认 ~/.aria2/aria2.conf。复杂 wrapper、多个活动实例、命令行覆盖 dir/secret/port/hook、非 root 服务均停止并提示，避免误配。自定义服务名可使用 --aria2-service my-aria2.service；--aria2-conf 只能指定同一有效文件，不允许强制覆盖实际检测。
 2. 从配置读取 dir、rpc-listen-port、rpc-secret，进行配置/目录/权限预检；要求 enable-rpc=true、非空 rpc-secret。若已有工作流下载根目录或 RPC URL 与检测值不一致，停止并要求调整正式配置，避免破坏现有队列。默认 RPC URL 为 loopback 127.0.0.1:6800。已配置其他 Hook 时停止并要求手动链式接入。
-3. 检测 115driver：保留已有可执行文件；若默认路径缺少驱动，从 vendor 中选择与本机架构一致的包，核对 SHA256 和 ELF 架构，只读取普通二进制成员，不信任压缩包路径；原子安装、执行 --version 验证。若旧配置指定了自定义驱动路径但文件缺失，需修复路径而非覆盖任意文件。
+3. 检测 115driver：新装优先使用 PATH 中已有的 115driver，否则检查默认 /usr/local/bin/115driver；升级严格使用已有配置中的 driver 路径。缺失或不可执行即停止并提示手动安装或修正路径，不修改系统文件。
 4. 若 Aria2 正在运行，通过本地 JSON-RPC getGlobalStat 只读验证 RPC Secret，验证失败则停止安装计划，不泄露凭据；如果服务未运行，则同步配置但认证检查待运行后完成。默认将 RPC Secret 同步至 /etc/aria2-115-workflow/environment（0600），替换对应变量，保留其他变量，不打印密钥、不调用 shell source。--keep-rpc-secret 可以跳过同步。
 5. 备份、部署文件、幂等追加 Hook，配置已存在且相同则不重复写入。默认仅在 Hook 新增且服务正在运行、RPC 可用、没有活动和等待任务时重启 Aria2 并再次验证 RPC；如果有活动任务或无法检查，保留配置并提示稍后手工重启。检查与重启之间存在短暂竞争，对持续有人提交任务的服务器请使用 --no-restart-aria2。RPC 未开启不自动改变原有网络安全设置。
 6. 首次安装自动启动工作流和磁盘检查定时器，强制 dry_run=true、delete_after_verify=false、disk_guard=false。不自动登录115、不自动上传或清理。首次安装完成后登录并确认远端目标目录：
@@ -72,7 +72,7 @@ cd aria2-115-workflow
 115-workflow status
 ```
 
-新装时扫码登录是唯一不可自动化的人为认证步骤；旧凭据继续保留。若已有非默认驱动路径，登录时请使用配置中的实际绝对路径。若启用了额外配置文件/profile，登录应使用相同设置。不要通过命令行传真实 Cookie。
+新装前须自行安装驱动；首次使用时可能需要扫码登录，旧凭据继续保留。若已有非默认驱动路径，登录时请使用配置中的实际绝对路径。若启用了额外配置文件/profile，登录应使用相同设置。不要通过命令行传真实 Cookie。
 
 ### 升级现有 N1
 
@@ -109,9 +109,18 @@ systemctl restart aria2-115-disk.timer
 
 文件使用原子替换支持原地安装和重复执行；部署或 daemon-reload 失败尝试恢复已修改文件。启用/启动/重启失败保留已部署文件与备份，修复后重跑；不是完整系统事务。卸载保留驱动、凭据、队列及下载文件。
 
-### 内置驱动来源
+### 手动安装 115driver
 
-`vendor/BUILD.md` 记录源码提交、编译器、构建命令、二进制 SHA256 和许可证信息。官方 v1.3.5 发布版的 upload CLI 尚未使用 >=5GB 自动 multipart 分支，因此本版内置原 V1 审计提交 35be3084 的静态编译版本，保持大文件能力；不是官方发布版二进制。仅对没有可用 115driver 且默认驱动路径缺失的机器安装，不强制更新当前驱动。若只想安装驱动，执行 `./install-driver.sh`（支持 --dry-run）。
+请自行从上游项目获取与你的 CPU 架构匹配且支持所需 JSON CLI 的版本：
+https://github.com/SheltonZhu/115driver
+
+```bash
+command -v 115driver
+115driver --version
+115driver whoami
+```
+
+默认路径 /usr/local/bin/115driver。已有工作流配置采用自定义路径时，保留配置且按其路径进行检查。缺失驱动时预检和正式安装均报错；不自动下载或安装，不包含 vendor 目录。115driver 的版本兼容由用户确认，原先的已审计兼容基准见上文。
 
 ### 分阶段上线
 1. dry_run=true：下载一个测试文件，通过 `115-workflow list` 和 logs 查看入队以及模拟日志。dry-run 会写入真实队列（保持 pending），但不调用网盘、RPC、通知或删除。
@@ -153,16 +162,16 @@ pause 停止领取后续上传，不中断当前上传；resume 恢复领取。r
 ## 自测
 ```bash
 python3 -m unittest discover -s tests -v
-bash -n install.sh uninstall.sh install-driver.sh hook.sh launcher.sh
+bash -n install.sh uninstall.sh hook.sh launcher.sh bootstrap.sh make-release.sh
 ```
-测试仅在 Python TemporaryDirectory 创建合成文件、模拟安装目录和模拟远端，全部 RPC/网盘操作由 mock RPC / fake_driver 替代，systemctl 使用模拟，不发送真实通知。测试还校验两架构内置驱动包并在 x86_64 环境实际执行新安装二进制 --version；ARM64 原生执行待 N1 验证。TEST-RESULTS.txt 为交付时测试记录。
+测试仅在 Python TemporaryDirectory 创建合成文件、模拟安装目录和模拟远端，全部 RPC/网盘操作由 mock RPC / fake_driver 替代，systemctl 使用模拟，不发送真实通知。测试还覆盖驱动缺失/不可执行时安全退出，以及预装驱动不被修改。TEST-RESULTS.txt 为交付时测试记录。
 
 参考：
 - https://aria2.github.io/manual/en/html/aria2c.html#event-hook
 - https://aria2.github.io/manual/en/html/aria2c.html#rpc-interface
 - https://github.com/SheltonZhu/115driver/tree/35be308463842bf50165f625cae680f47c01a89c
 
-## V1.1.1：上传后清理 AList/PikPak 原始下载文件
+## V1.1.2：上传后清理 AList/PikPak 原始下载文件
 
 本功能删除的是 Aria2 下载链接指向的 **AList 源文件**，不是 115 目标文件。
 AList API 使用 POST /api/fs/list、/api/fs/get、/api/fs/remove，Authorization 为 AList token，remove 请求 JSON 为 `{"dir":"/源目录","names":["文件名"]}`。只有应用层 code=200 才视为 API 成功；另用刷新目录列表核实源路径已经不存在。参考：

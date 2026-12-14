@@ -13,7 +13,6 @@ import tempfile
 import tomllib
 import fcntl
 import workflow
-import driver_bundle
 import aria_discovery
 
 SOURCE = Path(__file__).resolve().parent
@@ -177,16 +176,11 @@ def setup(args):
     cfg=read(conf) if existing else fresh_config(read(SOURCE/"config.toml"),opts,driver,args.remote_dir)
     c=validate_config(cfg)
     driver_file=Path(c["driver"])
-    driver_data=None
     if not driver_file.is_file() or not os.access(driver_file,os.X_OK):
-        if driver_file.exists() or driver_file.is_symlink():
-            raise Error("Configured driver exists but is not executable; repair manually")
-        if str(driver_file)!=DEFAULT_DRIVER:
-            raise Error("Configured custom driver is missing; update "+CONF+" or restore binary")
-        driver_data=driver_bundle.payload(SOURCE/"vendor")
-        print("115driver: install verified bundled upstream build "+driver_bundle.VERSION)
-    else:
-        print("115driver: preserve existing executable "+str(driver_file))
+        raise Error("115driver is missing or not executable: "+str(driver_file)
+                    +"; install 115driver manually or correct the driver path in "+CONF
+                    +". Automatic driver installation is disabled.")
+    print("115driver: preserve existing executable "+str(driver_file))
     if args.configure_aria2:
         if not opts.get("dir") or Path(opts["dir"])!=Path(c["download_root"]):
             raise Error("Aria2 dir differs from workflow download_root, or missing explicit dir")
@@ -217,7 +211,6 @@ def setup(args):
             print("Aria2 RPC authentication: OK (read-only)")
         else: print("Aria2 RPC authentication: pending (preview or inactive service)")
     files={}
-    if driver_data is not None: files[driver_file]=(driver_data,0o755)
     for name in ("workflow.py","hook.sh","source_cleanup.py"):
         files[Path(APP)/name]=((SOURCE/name).read_bytes(),0o755)
     files[Path(BIN)]=((SOURCE/"launcher.sh").read_bytes(),0o755)
@@ -243,7 +236,6 @@ def setup(args):
         if p.is_symlink() or (p.exists() and not p.is_dir()): raise Error("Unsafe directory: "+str(p))
         p.mkdir(parents=True,exist_ok=True); os.chown(p,0,0); p.chmod(mode)
     Path(BIN).parent.mkdir(parents=True,exist_ok=True)
-    if driver_data is not None: driver_file.parent.mkdir(parents=True,exist_ok=True)
     if any(p.exists() for p,_,_ in changes) or aria_change:
         base=Path(STATE)/"install-backups"
         if base.is_symlink() or (base.exists() and not base.is_dir()): raise Error("Unsafe backup directory")
@@ -269,17 +261,12 @@ def setup(args):
         systemctl("daemon-reload",check=False)
     try:
         for p,data,mode in changes:
-            if driver_data is not None and p==driver_file and p.exists(): raise Error("Driver appeared during installation; retry")
             atomic_write(p,data,mode)
             touched.append(p)
         if aria_change:
             st=ac.stat()
             atomic_write(ac,new_aria.encode(),stat.S_IMODE(st.st_mode),(st.st_uid,st.st_gid))
             aria_written=True
-        if driver_data is not None:
-            result=subprocess.run([str(driver_file),"--version"],capture_output=True,text=True,timeout=15)
-            if result.returncode or result.stdout.strip()!="115driver version "+driver_bundle.VERSION:
-                raise Error("Installed driver version check failed")
         systemctl("daemon-reload")
     except (OSError,subprocess.SubprocessError,Error):
         restore(); raise
@@ -348,8 +335,8 @@ def main():
             with open("/run/aria2-115-workflow-install.lock","a") as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 execute()
-    except (Error,driver_bundle.BundleError,aria_discovery.DiscoveryError,workflow.Problem,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as e:
+    except (Error,aria_discovery.DiscoveryError,workflow.Problem,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as e:
         # Avoid raw parser/subprocess detail which could contain credentials.
-        print("Installation failed:",str(e) if isinstance(e,(Error,workflow.Problem,driver_bundle.BundleError,aria_discovery.DiscoveryError)) else type(e).__name__)
+        print("Installation failed:",str(e) if isinstance(e,(Error,workflow.Problem,aria_discovery.DiscoveryError)) else type(e).__name__)
         raise SystemExit(1)
 if __name__=="__main__": main()

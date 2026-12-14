@@ -10,7 +10,6 @@ from unittest.mock import patch
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import aria_discovery as a
-import driver_bundle as d
 import installer as i
 
 def reply(text): return subprocess.CompletedProcess([],0,text,"")
@@ -48,15 +47,7 @@ class DiscoveryTests(unittest.TestCase):
         with self.assertRaises(a.DiscoveryError):
             a.discover(lambda *x,**kw:reply("LoadState=loaded\nUser=aria2\nMainPID=0\n"),"aria2.service")
 
-class BundleTests(unittest.TestCase):
-    def test_bundle_arm64_and_amd64(self):
-        for machine,code in [("aarch64",183),("x86_64",62)]:
-            payload=d.payload(i.SOURCE/"vendor",machine)
-            self.assertEqual(int.from_bytes(payload[18:20],"little"),code)
-    def test_corruption(self):
-        with tempfile.TemporaryDirectory() as t:
-            p=Path(t)/d.ASSETS["aarch64"][0];p.write_bytes(b"bad archive")
-            with self.assertRaises(d.BundleError):d.payload(t,"aarch64")
+class RPCTests(unittest.TestCase):
     def test_read_only_rpc(self):
         secret="fake-secret"
         with patch.dict(os.environ,{"ARIA2_RPC_SECRET":"previous"}),patch.object(i.workflow,"rpc") as rpc:

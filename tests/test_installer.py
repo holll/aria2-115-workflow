@@ -55,7 +55,7 @@ class Installer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             r=Path(t); download=r/"downloads";download.mkdir()
             c=r/"config.toml"
-            c.write_text(i.fresh_config((i.SOURCE/"config.toml").read_text(),{"dir":str(download)},None,"/existing"))
+            c.write_text(i.fresh_config((i.SOURCE/"config.toml").read_text(),{"dir":str(download)},"/usr/bin/false","/existing"))
             e=r/"environment"; e.write_text("ARIA2_RPC_SECRET=old\n")
             ac=r/"aria2.conf";ac.write_text("dir="+str(download)+"\nrpc-secret=hidden-secret\n")
             before={x:x.read_bytes() for x in (c,e,ac)}
@@ -71,9 +71,32 @@ class Installer(unittest.TestCase):
             r=Path(t); download=r/"downloads";download.mkdir()
             ac=r/"aria2.conf";ac.write_text("dir="+str(download)+"\n")
             a=argparse.Namespace(dry_run=True,aria2_conf=str(ac),configure_aria2=True,sync_rpc_secret=False,remote_dir="/new",aria2_service="aria2.service",restart_workflow=False)
-            with patch.multiple(i,CONF=str(r/"conf"),ENV=str(r/"env"),APP=str(r/"app"),BIN=str(r/"bin"),UNIT_DIR=str(r/"units")),patch.object(i,"systemctl") as ctl,contextlib.redirect_stdout(io.StringIO()):
+            with patch.multiple(i,CONF=str(r/"conf"),ENV=str(r/"env"),APP=str(r/"app"),BIN=str(r/"bin"),UNIT_DIR=str(r/"units")),patch.object(i.shutil,"which",return_value="/usr/bin/false"),patch.object(i,"systemctl") as ctl,contextlib.redirect_stdout(io.StringIO()):
                 i.setup(a);ctl.assert_not_called()
             self.assertEqual(sorted(x.name for x in r.iterdir()),["aria2.conf","downloads"])
+    def test_missing_driver_aborts_before_write_or_services(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=Path(t); download=r/"downloads";download.mkdir()
+            ac=r/"aria2.conf";ac.write_text("dir="+str(download)+"\n")
+            for dry_run in (True,False):
+                a=argparse.Namespace(dry_run=dry_run,aria2_conf=str(ac),configure_aria2=True,sync_rpc_secret=False,remote_dir=None,aria2_service="aria2.service",restart_workflow=False)
+                with patch.multiple(i,CONF=str(r/"conf"),ENV=str(r/"env"),APP=str(r/"app"),BIN=str(r/"bin"/"workflow"),UNIT_DIR=str(r/"units"),STATE=str(r/"state"),SYSTEMD_RUN=str(r),DEFAULT_DRIVER=str(r/"missing")),patch.object(i.shutil,"which",return_value=None),patch.object(i.os,"geteuid",return_value=0),patch.object(i,"systemctl") as ctl:
+                    with self.assertRaisesRegex(i.Error,"115driver is missing or not executable"):
+                        i.setup(a)
+                    ctl.assert_not_called()
+                self.assertEqual(sorted(x.name for x in r.iterdir()),["aria2.conf","downloads"])
+    def test_nonexecutable_configured_driver_is_preserved(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=Path(t); download=r/"downloads";download.mkdir()
+            bad=r/"driver";bad.write_bytes(b"not executable");bad.chmod(0o600)
+            conf=r/"config.toml";conf.write_text(i.fresh_config((i.SOURCE/"config.toml").read_text(),{"dir":str(download)},str(bad),None))
+            ac=r/"aria2.conf";ac.write_text("dir="+str(download)+"\n")
+            a=argparse.Namespace(dry_run=True,aria2_conf=str(ac),configure_aria2=True,sync_rpc_secret=False,remote_dir=None,aria2_service="aria2.service",restart_workflow=False)
+            with patch.multiple(i,CONF=str(conf),ENV=str(r/"env"),APP=str(r/"app"),BIN=str(r/"bin"),UNIT_DIR=str(r/"units")),patch.object(i,"systemctl") as ctl:
+                with self.assertRaisesRegex(i.Error,"115driver is missing or not executable"): i.setup(a)
+                ctl.assert_not_called()
+            self.assertEqual(bad.read_bytes(),b"not executable")
+            self.assertEqual(bad.stat().st_mode&0o777,0o600)
     def test_install_upgrade_in_place_preserves_state(self):
         with tempfile.TemporaryDirectory() as t:
             r=Path(t); app=r/"app"; shutil.copytree(i.SOURCE,app,ignore=shutil.ignore_patterns("__pycache__"))
@@ -81,12 +104,13 @@ class Installer(unittest.TestCase):
             state=r/"state";conf=r/"etc"/"config.toml";env=r/"etc"/"environment"
             ac=r/"aria2.conf"; ac.write_text("dir="+str(d)+"\nrpc-secret=mock-secret\n")
             a=argparse.Namespace(dry_run=False,aria2_conf=str(ac),configure_aria2=True,sync_rpc_secret=False,remote_dir="/remote",aria2_service="aria2.service",restart_workflow=False)
+            driver=r/"bin"/"115driver";driver.parent.mkdir();driver.write_bytes(b"existing driver");driver.chmod(0o755)
             def ctl(*args,**kwargs):
                 return subprocess.CompletedProcess(args,0,stdout="LoadState=loaded\nUser=root\nDynamicUser=no\n",stderr="")
             with patch.multiple(i,SOURCE=app,APP=str(app),CONF=str(conf),ENV=str(env),STATE=str(state),UNIT_DIR=str(units),BIN=str(r/"bin"/"115-workflow"),SYSTEMD_RUN=str(r),DEFAULT_DRIVER=str(r/"bin"/"115driver")),patch.object(i.shutil,"which",return_value=None),patch.object(i.os,"geteuid",return_value=0),patch.object(i.os,"chown"),patch.object(i,"systemctl",side_effect=ctl) as sy,contextlib.redirect_stdout(io.StringIO()):
                 i.setup(a)
                 self.assertTrue(conf.exists()); self.assertTrue((units/i.WORKER).exists())
-                self.assertTrue((r/"bin"/"115driver").exists())
+                self.assertEqual(driver.read_bytes(),b"existing driver")
                 self.assertIn(i.HOOK,ac.read_text())
                 self.assertIn('ARIA2_RPC_SECRET="mock-secret"',env.read_text())
                 self.assertIn(("start",i.WORKER,i.TIMER),[x.args for x in sy.call_args_list])
