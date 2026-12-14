@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Aria2 download disk space
+
+[Timer]
+OnBootSec=15
+OnUnitActiveSec=15
+AccuracySec=2
+
+[Install]
+WantedBy=timers.target

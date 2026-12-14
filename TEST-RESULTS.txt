@@ -1,0 +1,74 @@
+test_invalid_checksum_stops (test_bootstrap.BootstrapTests.test_invalid_checksum_stops) ... ok
+test_invalid_version_stops (test_bootstrap.BootstrapTests.test_invalid_version_stops) ... ok
+test_latest_and_forward_options (test_bootstrap.BootstrapTests.test_latest_and_forward_options) ... ok
+test_pinned_release (test_bootstrap.BootstrapTests.test_pinned_release) ... ok
+test_unsafe_archive_stops (test_bootstrap.BootstrapTests.test_unsafe_archive_stops) ... ok
+test_dryrun_existing_config_no_writes (test_installer.Installer.test_dryrun_existing_config_no_writes) ... ok
+test_duplicate_option (test_installer.Installer.test_duplicate_option) ... ok
+test_existing_other_hook (test_installer.Installer.test_existing_other_hook) ... ok
+test_fresh_config (test_installer.Installer.test_fresh_config) ... ok
+test_fresh_dryrun_no_writes (test_installer.Installer.test_fresh_dryrun_no_writes) ... ok
+test_hook_idempotent (test_installer.Installer.test_hook_idempotent) ... ok
+test_install_upgrade_in_place_preserves_state (test_installer.Installer.test_install_upgrade_in_place_preserves_state) ... ok
+test_refuse_symlink (test_installer.Installer.test_refuse_symlink) ... ok
+test_same_path_atomic_install (test_installer.Installer.test_same_path_atomic_install) ... ok
+test_secret_copy_no_other_changes (test_installer.Installer.test_secret_copy_no_other_changes) ... ok
+test_secret_missing_or_multiline (test_installer.Installer.test_secret_missing_or_multiline) ... ok
+test_secret_preserve_and_replace (test_installer.Installer.test_secret_preserve_and_replace) ... ok
+test_bundle_arm64_and_amd64 (test_one_click.BundleTests.test_bundle_arm64_and_amd64) ... ok
+test_corruption (test_one_click.BundleTests.test_corruption) ... ok
+test_read_only_rpc (test_one_click.BundleTests.test_read_only_rpc) ... ok
+test_rpc_failure_hides_credentials (test_one_click.BundleTests.test_rpc_failure_hides_credentials) ... ok
+test_ambiguous_services (test_one_click.DiscoveryTests.test_ambiguous_services) ... ok
+test_inactive_discovery (test_one_click.DiscoveryTests.test_inactive_discovery) ... ok
+test_non_root_service (test_one_click.DiscoveryTests.test_non_root_service) ... ok
+test_override_no_secret_leak (test_one_click.DiscoveryTests.test_override_no_secret_leak) ... ok
+test_running_discovery (test_one_click.DiscoveryTests.test_running_discovery) ... ok
+test_auth_failure_preflight (test_one_click.FullInstallTests.test_auth_failure_preflight) ... ok
+test_auto_restart_idle (test_one_click.FullInstallTests.test_auto_restart_idle) ... ok
+test_defer_restart_active (test_one_click.FullInstallTests.test_defer_restart_active) ... ok
+test_api_and_remove_contract (test_source_cleanup.TestSource.test_api_and_remove_contract) ... ok
+test_bad_api_code (test_source_cleanup.TestSource.test_bad_api_code) ... ok
+test_bad_urls (test_source_cleanup.TestSource.test_bad_urls) ... ok
+test_changed_after_intent (test_source_cleanup.TestSource.test_changed_after_intent) ... ok
+test_config_requires_opt_in (test_source_cleanup.TestSource.test_config_requires_opt_in) ... ok
+test_different_sha_same_size_allowed (test_source_cleanup.TestSource.test_different_sha_same_size_allowed) ... ok
+test_dryrun (test_source_cleanup.TestSource.test_dryrun) ... ok
+test_duplicate_mixed_mirror (test_source_cleanup.TestSource.test_duplicate_mixed_mirror) ... ok
+test_e2e (test_source_cleanup.TestSource.test_e2e) ... ok
+test_failure_independent (test_source_cleanup.TestSource.test_failure_independent) ... ok
+test_historical_bind_preview (test_source_cleanup.TestSource.test_historical_bind_preview) ... ok
+test_legacy_intent_compatible (test_source_cleanup.TestSource.test_legacy_intent_compatible) ... ok
+test_missing_initial (test_source_cleanup.TestSource.test_missing_initial) ... ok
+test_no_hash_required (test_source_cleanup.TestSource.test_no_hash_required) ... ok
+test_no_remote_115_recheck (test_source_cleanup.TestSource.test_no_remote_115_recheck) ... ok
+test_not_completed_no_remove (test_source_cleanup.TestSource.test_not_completed_no_remove) ... ok
+test_old_config_ignored (test_source_cleanup.TestSource.test_old_config_ignored) ... ok
+test_removed_then_crash (test_source_cleanup.TestSource.test_removed_then_crash) ... ok
+test_rpc_unavailable_and_recovery (test_source_cleanup.TestSource.test_rpc_unavailable_and_recovery) ... ok
+test_size_mismatch_no_remove (test_source_cleanup.TestSource.test_size_mismatch_no_remove) ... ok
+test_auth (test_workflow.Test.test_auth) ... job 1: 115driver authentication failed
+ok
+test_bad_json (test_workflow.Test.test_bad_json) ... job 1: invalid 115driver JSON
+ok
+test_changed (test_workflow.Test.test_changed) ... job 1: local file identity changed
+ok
+test_conflict (test_workflow.Test.test_conflict) ... job 1: remote conflict or incomplete SHA1/size verification
+ok
+test_disk_guard (test_workflow.Test.test_disk_guard) ... ok
+test_dryrun (test_workflow.Test.test_dryrun) ... ok
+test_keep (test_workflow.Test.test_keep) ... ok
+test_missing_hash (test_workflow.Test.test_missing_hash) ... job 1: remote conflict or incomplete SHA1/size verification
+ok
+test_multi (test_workflow.Test.test_multi) ... ok
+test_restart_after_unlink (test_workflow.Test.test_restart_after_unlink) ... ok
+test_restart_after_upload (test_workflow.Test.test_restart_after_upload) ... ok
+test_symlink (test_workflow.Test.test_symlink) ... ok
+test_upload_delete (test_workflow.Test.test_upload_delete) ... ok
+
+----------------------------------------------------------------------
+Ran 62 tests in 2.813s
+
+OK
+{"id": 1, "source_origin": "https://example.invalid", "source_path": "/pikpak/5号位/AV/中文 space.mp4", "scheduled": false, "dry_run": false}
+{"id": 1, "source_origin": "https://example.invalid", "source_path": "/pikpak/5号位/AV/中文 space.mp4", "scheduled": true, "dry_run": false}

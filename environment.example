@@ -1,0 +1,7 @@
+# Optional. Set on the N1, not in this package.
+# DRIVER115_CONFIG=/root/.115driver/config.toml
+# DRIVER115_PROFILE=main
+# ARIA2_RPC_SECRET=
+# Add the MeoW script's required nickname env variable here.
+# AList token for source cleanup; restrict permissions where supported.
+# ALIST_TOKEN=

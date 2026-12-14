@@ -1,0 +1,23 @@
+download_root = "/data/downloads"
+remote_dir = "/影片"
+driver = "/usr/local/bin/115driver"
+database = "/var/lib/aria2-115-workflow/queue.sqlite3"
+dry_run = true
+delete_after_verify = false
+max_attempts = 5
+retry_seconds = 60
+poll_seconds = 10
+upload_timeout = 21600
+query_timeout = 120
+min_free_gib = 10
+resume_free_gib = 15
+rpc_url = "http://127.0.0.1:6800/jsonrpc"
+disk_guard = false
+notify_command = []
+
+# AList/PikPak source cleanup (explicit opt-in)
+source_delete_after_verify = false
+source_alist_url = ""
+source_allowed_roots = []
+source_max_attempts = 5
+source_retry_seconds = 60
